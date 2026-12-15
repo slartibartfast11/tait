@@ -91,13 +91,48 @@ class DecoderTests(unittest.TestCase):
         self.assertEqual(data[1]["channel"]["channel"], 238)
         self.assertEqual(data[2]["channel"]["channel"], 238)
 
+    def test_uhf_carrier_only(self):
+        events = [json.loads(line) for line in run_cli("radio4", "uhf.txt")]
+        self.assertEqual(
+            [(e["event"], e["busy"], e["channel"]) for e in events],
+            [("receiver.busy", True, None), ("receiver.idle", False, None)] * 2,
+        )
+        self.assertEqual(run_cli("radio4", "uhf.txt", "--metadata"), [])
+
+    def test_synthetic_mid_scan(self):
+        # Exercise both possible orderings without assuming a firmware timing rule.
+        events = [json.loads(line) for line in run_cli("radio2", "mid-scan.txt")]
+        self.assertEqual(
+            [(e["event"], e["channel"]["channel"], e["busy"]) for e in events],
+            [
+                ("channel.scanning", None, None),
+                ("receiver.busy", None, True),
+                ("channel.captured", 23, True),
+                ("receiver.idle", 23, False),
+                ("receiver.busy", 23, True),
+                ("receiver.idle", 23, False),
+                ("channel.scanning", None, False),
+                ("channel.captured", 24, False),
+                ("receiver.busy", 24, True),
+                ("receiver.idle", 24, False),
+                ("channel.scanning", None, False),
+            ],
+        )
+        self.assertEqual(run_cli("radio2", "mid-scan.txt", "--metadata"), [
+            "VHF Mid- (scanning)", "VHF Mid- Ch: 23", "VHF Mid- (scanning)",
+            "VHF Mid- Ch: 24", "VHF Mid- (scanning)",
+        ])
+
     def test_mid_labels(self):
         self.assertEqual(run_cli("radio2", "mid.txt", "--metadata"), [
             "VHF Mid- (scanning)", "VHF Mid- Ch: 23", "VHF Mid- Ch: 24", "VHF Mid- (invalid)"])
 
     @unittest.skipUnless(shutil.which("php"), "requires PHP CLI")
     def test_legacy_parity(self):
-        for radio_id, filename in [("radio2", "mid.txt"), ("radio3", "high.txt")]:
+        for radio_id, filename in [
+            ("radio2", "mid.txt"), ("radio2", "mid-scan.txt"),
+            ("radio3", "high.txt"), ("radio4", "uhf.txt"),
+        ]:
             with self.subTest(radio=radio_id):
                 name = Radio.load(CONFIG, radio_id).name
                 lines = subprocess.check_output(

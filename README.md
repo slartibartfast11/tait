@@ -39,11 +39,24 @@ before changing any running service. Replay never opens a serial device.
 
 ## Try the synthetic fixtures
 
+Midband activity is sparse. Use `mid-scan.txt` for repeatable TM8100 scan
+coverage. It models two captures, repeated carrier activity during one
+capture, and both orders of carrier and channel reports. The timing and
+ordering are hypothetical. A live TM8100 capture is an optional follow-up.
+
 ```sh
 python3 -m taitd radio3 --config config/radios.example.toml --replay tests/fixtures/high.txt
 python3 -m taitd radio2 --config config/radios.example.toml --replay tests/fixtures/mid.txt --metadata
+python3 -m taitd radio2 --config config/radios.example.toml --replay tests/fixtures/mid-scan.txt
 python3 -m unittest discover -s tests -v
 ```
+
+The synthetic `uhf.txt` fixture models radio4 reporting only carrier activity.
+A busy or idle report does not identify the active channel. With no channel
+reports, JSON carries `"channel": null` and `--metadata` produces no labels.
+If a channel was reported earlier, the snapshot retains that last observation.
+Do not attribute a new transmission to it on the evidence of a busy event
+alone. The reader does not infer licensing from missing reports.
 
 Normal output is one JSON object per state transition. Receiver busy/idle
 and channel state are independent last observations. Unknown values are null.
