@@ -97,11 +97,11 @@ class ServerTests(unittest.TestCase):
                 self.proc.wait()
             self.proc.stderr.close()
 
-    def request(self, path, headers=None, method="GET"):
+    def request(self, path, headers=None, method="GET", body=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
         streaming = False
         try:
-            conn.request(method, "/api/v1/" + path, headers=headers or {})
+            conn.request(method, "/api/v1/" + path, headers=headers or {}, body=body)
             response = conn.getresponse()
             if response.getheader("Content-Type", "").startswith("text/event-stream"):
                 streaming = True
@@ -146,6 +146,8 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertFalse(health["connected"])
         self.assertEqual(self.request("query/model", {"X-Tait-Radio": "radio3"}, "POST")[0], 409)
+        self.assertEqual(self.request("control/hold", {"X-Tait-Radio": "radio3",
+            "Content-Type": "application/json"}, "POST", "{}")[0], 409)
         self.assertEqual(self.request("info")[1]["model"], "TM8200")
         self.assertEqual(self.request("channel")[1]["channel"]["mode"], "invalid")
         self.assertEqual(self.request("events?types=bad")[0], 400)
@@ -193,6 +195,51 @@ class ServerTests(unittest.TestCase):
                 proc.communicate(timeout=5)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux serial service")
+    def test_cli_channel_control(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        config = self.directory / "control.toml"
+        config.write_text(f'[radio3]\nname="VHF Hi"\nmodel="TM8200"\n'
+                          f'device="{os.ttyname(slave)}"\nport={self.port}\n'
+                          'allow_queries=true\nallow_control=true\n')
+        self.start("radio3", "--live", config=config)
+        self.wait_for("health", "connected", True)
+        headers = {"Content-Type": "application/json", "X-Tait-Radio": "radio2"}
+        self.assertEqual(self.request("control/select", headers, "POST", '{"channel":652}')[0], 403)
+        headers["X-Tait-Radio"] = "radio3"
+        self.assertEqual(self.request("control/select", headers, "POST", '{"channel":true}')[0], 422)
+        self.assertEqual(self.request("control/raw", headers, "POST", '{}')[0], 404)
+        self.assertFalse(select.select([master], [], [], 0.1)[0])
+        with subprocess.Popen(
+            [sys.executable, "-m", "taitd.ctl", "radio3", "select", "652", "--zone", "2",
+             "--config", config, "--trace"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            cwd=ROOT, text=True,
+        ) as proc:
+            try:
+                for packet, response in [
+                    (b"f03052A0\r", b".p0921002065364\r."),
+                    (b"g0602065204\r", b".p0205C9\r."),
+                    (b"f03052A0\r", b".p0921002065265\r."),
+                ]:
+                    self.assertTrue(select.select([master], [], [], 3)[0])
+                    self.assertEqual(os.read(master, 256), packet)
+                    os.write(master, response)
+                out, err = proc.communicate(timeout=5)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.communicate()
+        self.assertEqual(proc.returncode, 0, err)
+        result = json.loads(out)
+        self.assertEqual(result["before"]["channel"], 653)
+        self.assertEqual(result["channel"]["channel"], 652)
+        self.assertEqual(result["trace"][2], {"tx": "g0602065204\r"})
+        status = self.request("status")[1]
+        self.assertTrue(status["busy"])
+        self.assertEqual(status["channel"], result["channel"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux serial service")
     def test_cli_to_radio_with_interleaved_progress(self):
         master, slave = os.openpty()
         self.addCleanup(os.close, master)
@@ -203,6 +250,8 @@ class ServerTests(unittest.TestCase):
         self.start("radio3", "--live", config=config)
         self.wait_for("health", "connected", True)
         self.assertEqual(self.request("query/display", method="POST")[0], 403)
+        self.assertEqual(self.request("control/select", {"Content-Type": "application/json",
+            "X-Tait-Radio": "radio3"}, "POST", '{"channel":652}')[0], 403)
         self.assertEqual(self.request("query/raw", {"X-Tait-Radio": "radio3"}, "POST")[0], 404)
         self.assertIsNone(self.request("display")[1]["display"])
         self.assertFalse(select.select([master], [], [], 0.1)[0])

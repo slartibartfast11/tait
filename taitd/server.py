@@ -1,4 +1,4 @@
-"""Single-radio monitoring and explicitly requested read-only CCDI queries."""
+"""Single-radio monitoring with optional CCDI queries and channel control."""
 
 import argparse
 import asyncio
@@ -13,6 +13,7 @@ from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .control import control
 from .monitor import Monitor
 from .queries import QueryError
 from .recording import DailyCapture
@@ -115,7 +116,7 @@ def create_app(radio_id, radio, *, replay_path=None, capture_path=None, capture_
             stack.push_async_callback(cancel_task, task)
             yield
 
-    app = FastAPI(title="Tait passive monitor", version="1", lifespan=lifespan,
+    app = FastAPI(title="Tait radio monitor", version="1", lifespan=lifespan,
                   docs_url=None, redoc_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
@@ -153,6 +154,23 @@ def create_app(radio_id, radio, *, replay_path=None, capture_path=None, capture_
     @app.get("/api/v1/status")
     async def status():
         return monitor.snapshot()
+
+    @app.post("/api/v1/control/{action}")
+    async def change(action: str, args: dict, trace: bool = False,
+                     x_tait_radio: str | None = Header(default=None)):
+        if x_tait_radio != radio_id:
+            raise HTTPException(403, "Set X-Tait-Radio to the configured radio ID")
+        body = {"radio": radio_id, "action": action}
+        status = 200
+        try:
+            body.update(await control(monitor, action, args, trace))
+        except QueryError as exc:
+            status = exc.status
+            body["detail"] = str(exc)
+            body["change_attempted"] = exc.change_attempted
+            if trace:
+                body["trace"] = exc.trace
+        return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/v1/health")
     async def health():

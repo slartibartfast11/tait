@@ -1,6 +1,7 @@
-"""Fixed read-only CCDI transactions. See Tait MMA-00038-02, sections 1.9–1.10."""
+"""Shared CCDI transaction queue and fixed read-only queries."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import datetime, timezone
 import re
@@ -25,6 +26,7 @@ class QueryError(Exception):
         super().__init__(message)
         self.status = status
         self.trace = []
+        self.change_attempted = False
 
 
 def display_object(payload):
@@ -44,8 +46,9 @@ def display_object(payload):
 class Reply:
     """Collect matched messages only. A prompt alone never constitutes success."""
 
-    def __init__(self, name, model):
+    def __init__(self, name, model, *, errors_only=False):
         self.name = name
+        self.errors_only = errors_only
         self.model = model
         self.future = asyncio.get_running_loop().create_future()
         self.bytes_seen = 0
@@ -77,6 +80,8 @@ class Reply:
         if ident != QUERIES[self.name][2] or (ident == "p" and not data.startswith("21")):
             return
         self.record("rx", frame)
+        if self.errors_only:
+            return
         try:
             result = self.decode(data)
         except ValueError as exc:
@@ -178,6 +183,9 @@ class Queries:
 
     def info(self):
         return {"enabled": self.radio.allow_queries, "queue_depth": self.depth,
+                "control": self.radio.allow_control and self.radio.allow_queries
+                           and self.available("channel"),
+                "scan_target": self.radio.scan_target,
                 "queries": {name: self.observed.get(name, "unknown") if self.available(name)
                             else "unavailable" for name in QUERIES}}
 
@@ -186,6 +194,12 @@ class Queries:
             raise QueryError(404, "Unknown query")
         if not self.radio.allow_queries or not self.available(name):
             raise QueryError(403, "Query disabled for this radio")
+        async with self.session() as port:
+            return await self.transaction(port, name, trace)
+
+    @asynccontextmanager
+    async def session(self):
+        """Reserve the port for a query or a whole read/change/read sequence."""
         port = self.port
         if port is None:
             raise QueryError(503, "No live serial connection")
@@ -197,14 +211,15 @@ class Queries:
                 await asyncio.sleep(max(0, self.next_write - monotonic()))
                 if port is not self.port:
                     raise QueryError(503, "Connection changed while waiting")
-                return await self.transaction(port, name, trace)
+                yield port
         finally:
             self.depth -= 1
 
-    async def transaction(self, port, name, trace):
-        ident, params, _ = QUERIES[name]
-        packet = encode_frame(ident, params)
-        reply = self.pending = Reply(name, self.radio.model)
+    async def transaction(self, port, name, trace, *, history=None, change=None):
+        packet = change if change is not None else encode_frame(*QUERIES[name][:2])
+        reply = self.pending = Reply(name, self.radio.model, errors_only=change is not None)
+        if history is not None:
+            reply.trace = history
         gap = 0.05
         try:
             reply.record("tx", packet)
@@ -214,8 +229,14 @@ class Queries:
             except OSError as exc:
                 raise QueryError(502, f"Serial write failed: {exc}") from exc
             try:
-                result = await asyncio.wait_for(reply.future, timeout=self.timeout)
+                # A channel change may only produce a prompt. Allow time for
+                # rejection, then require a separate channel query for evidence.
+                timeout = self.timeout if change is None else 0.35
+                result = await asyncio.wait_for(reply.future, timeout=timeout)
             except asyncio.TimeoutError as exc:
+                if change is not None:
+                    gap = 0
+                    return None
                 raise QueryError(
                     504, f"No complete matching CCDI response ({reply.bytes_seen} RX bytes "
                          "including unrelated traffic)"
@@ -230,7 +251,7 @@ class Queries:
         except (QueryError, asyncio.CancelledError) as exc:
             gap = 0.5
             if isinstance(exc, QueryError):
-                if exc.status == 422 and self.port is port:
+                if exc.status == 422 and self.port is port and change is None:
                     self.observed[name] = "unsupported"
                 if trace:
                     exc.trace = reply.trace

@@ -1,0 +1,120 @@
+# Optional channel control
+
+Use this only on a live radio configured for CCDI command mode. The API
+listens on loopback without authentication. Any local account can retune an
+enabled radio. The target header checks which daemon receives a request.
+It does not prove who sent it. Keep the API private.
+
+## Trial on radio3
+
+Start with the [query checks](interrogation.md). Confirm the radio reports
+the expected channel. The display query is independent. Leave the other
+radios unchanged. From this branch on the deployment host run
+
+```bash
+cd ~/tait
+.venv/bin/python -m unittest discover -s tests -v &&
+    sudo install -m 0644 taitd/*.py /opt/tait/taitd/
+sudoedit /etc/tait/radios.toml
+```
+
+Set these keys once inside the existing `[radio3]` section.
+
+```toml
+allow_queries = true
+allow_control = true
+```
+
+Leave `scan_target` unset for the first test. Check the file, then restart
+only this daemon. The metadata client reconnects on its own.
+
+```bash
+cd /opt/tait
+.venv/bin/python -c 'from pathlib import Path; from taitd.reader import Radio; Radio.load(Path("/etc/tait/radios.toml"), "radio3")' &&
+    sudo systemctl restart tait@radio3
+.venv/bin/python -m taitd.ctl radio3 capabilities
+.venv/bin/python -m taitd.ctl radio3 channel --trace
+```
+
+Wait for both `connected` and `control` to be true. Have access to the
+front panel to resume scanning. For a radio with channels 653 and 652
+programmed in zone 2, start parked on 653 and try the following commands
+one at a time. Each select can change the audio source for the feed.
+
+```bash
+.venv/bin/python -m taitd.ctl radio3 select 652 --zone 2 --trace
+.venv/bin/python -m taitd.ctl radio3 select 653 --zone 2 --trace
+```
+
+Expect a channel query, a single change and a second channel query.
+If already on the requested channel, only the first query is sent.
+When a scan has captured a channel, `hold` selects that channel
+until the next manual or remote change. It aborts if preflight detects
+a changed capture.
+
+```bash
+.venv/bin/python -m taitd.ctl radio3 hold --trace
+```
+
+To disable control, set `allow_control = false` and restart that instance.
+Read-only queries can remain enabled. Disabling control does not retune
+the radio.
+
+## Returning to a scan group
+
+On a TM8200, select the normal scan entry manually and query `channel --trace`
+while scanning between calls. Record the reported zone and group. A
+captured-channel report alone cannot identify its group.
+
+Tait documents GO_TO_CHANNEL for conventional channels and reports
+scan/vote group IDs separately. A front-panel selector entry does not
+establish that CCDI accepts the same number. The daemon never infers
+a selector from the group, the next channel number or a position on the dial.
+
+An optional `scan_target` mapping enables an experimental `resume` operation
+for one configured TM8200 group. For example, **only if** selector 42
+starts group 7 in zone 2 on a test radio, the setting inside its section is
+
+```toml
+scan_target = { zone = 2, selector = 42, group = 7 }
+```
+
+Restart the instance after configuration changes. The selector is sent
+as a conventional channel number. A wrong mapping could leave the radio on
+another channel. `resume` requires an observed scanning report with the
+configured zone and group. A selected channel with the same number or
+an immediate capture cannot verify group identity. Check the front panel
+or `watch` if verification fails. There is no automated retry, rollback,
+scan bank edit or nuisance delete.
+
+## Interface
+
+Use POST under `/api/v1/control/` with JSON, `Content-Type: application/json`
+and `X-Tait-Radio` set to the configured radio ID. Add `?trace=true` for
+the serial exchange. These routes never operate on replay.
+
+| CLI after the radio ID | Path suffix | JSON body |
+|---|---|---|
+| select 23 | select | `{"channel":23}` |
+| select 12 --zone 1 | select | `{"channel":12,"zone":1}` |
+| hold | hold | `{}` |
+| resume | resume | `{}` |
+
+Numbers must be integers. The wire format allows 0–9999 for channels and
+0–99 for TM8200 zones. Valid numbers depend on programming. Omitting zone
+keeps the current zone. A TM8100 requires unambiguous channel reports for
+verification. Carrier-only radios cannot confirm a change.
+
+The daemon reserves the transaction queue during preflight, change and
+verification. Normal progress events still reach SSE. A competing control
+returns HTTP 409. Commands never carry over to a new connection.
+A 350 ms interval allows the radio to reject the change before readback.
+Only an observed target matches. Spontaneous reports can be indistinguishable
+from solicited replies. No LCD response or prompt is used as confirmation.
+
+For a failed transaction check `change_attempted`. If true, or if the HTTP
+connection was lost, read the channel before taking further action. A
+timeout does not establish whether the radio changed. Never retry blindly.
+
+Protocol reference — [Tait MMA-00038-02](https://manuals.repeater-builder.com/2007/TM8000/TM8000%20CCDI%20Protocol%20Manual/TM8000%20CCDI%20Protocol%20Manual%20MMA-00038-02.pdf),
+pages 25, 29 and 46.

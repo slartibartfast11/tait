@@ -1,4 +1,4 @@
-"""Query the running radio daemon. This client never opens a serial device."""
+"""Monitor or control the running radio daemon without opening a serial device."""
 
 import argparse
 import http.client
@@ -10,6 +10,8 @@ from pathlib import Path
 from .metadata import subscribe
 from .queries import QUERIES
 from .reader import Radio
+
+CONTROLS = ("select", "hold", "resume")
 
 
 def screen(objects):
@@ -58,13 +60,22 @@ def watch(port, radio_id, model, as_json):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("radio")
-    parser.add_argument("command", choices=[*QUERIES, "capabilities", "cached-display", "watch"],
+    parser.add_argument("command", choices=[*QUERIES, *CONTROLS, "capabilities", "cached-display", "watch"],
                         help="watch follows reported channel and receiver activity without polling")
+    parser.add_argument("channel", nargs="?", type=int, help="channel number for select")
+    parser.add_argument("--zone", type=int, help="optional TM8200 zone for select")
     parser.add_argument("--config", type=Path, default=Path("/etc/tait/radios.toml"))
     parser.add_argument("--port", type=int, help="override configured port")
     parser.add_argument("--trace", action="store_true", help="show the query and matching frames")
     parser.add_argument("--json", action="store_true", help="show full display objects or watch events")
     args = parser.parse_args()
+    if args.command == "select":
+        if args.channel is None or not 0 <= args.channel <= 9999:
+            parser.error("select requires a channel in 0..9999")
+        if args.zone is not None and not 0 <= args.zone <= 99:
+            parser.error("zone must be in 0..99")
+    elif args.channel is not None or args.zone is not None:
+        parser.error("only select accepts a channel or zone")
     try:
         radio = Radio.load(args.config, args.radio)
         port = args.port if args.port is not None else radio.port
@@ -73,8 +84,17 @@ def main():
         if args.command == "watch":
             return watch(port, args.radio, radio.model, args.json)
         with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=25)) as conn:
-            if args.command in QUERIES:
-                suffix = "?trace=true" if args.trace else ""
+            suffix = "?trace=true" if args.trace else ""
+            if args.command in CONTROLS:
+                data = {}
+                if args.command == "select":
+                    data["channel"] = args.channel
+                    if args.zone is not None:
+                        data["zone"] = args.zone
+                conn.request("POST", "/api/v1/control/" + args.command + suffix,
+                             body=json.dumps(data), headers={"X-Tait-Radio": args.radio,
+                                                            "Content-Type": "application/json"})
+            elif args.command in QUERIES:
                 conn.request("POST", "/api/v1/query/" + args.command + suffix,
                              headers={"X-Tait-Radio": args.radio})
             else:

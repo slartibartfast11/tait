@@ -12,6 +12,12 @@ The [optional CCDI queries](docs/interrogation.md) require per-radio
 opt-in. The TM8200 display query is experimental. One unit running
 CCDI 03.06 rejected the documented request.
 
+## Optional channel control
+
+The [channel control guide](docs/control.md) covers `select`, `hold` and
+experimental scan `resume`. All three require separate per-radio opt-in.
+The daemon reads back the channel after a change. The LCD is optional.
+
 ## Permanent installation
 
 Follow the [Starbase deployment guide](docs/deployment.md) to install

@@ -58,8 +58,9 @@ restriction. Radio1's position capability describes the input only.
 ## API contract
 
 The monitoring routes below use GET under `/api/v1`. Local users can read
-the unauthenticated API. Keep it on loopback. Only the optional
-[query endpoints](interrogation.md) can send fixed serial requests.
+the unauthenticated API. Keep it on loopback. The optional
+[query endpoints](interrogation.md) and separately enabled
+[channel controls](control.md) send serial requests on explicit POSTs.
 
 | Path | Result |
 |---|---|
