@@ -1,1 +1,1 @@
-"""Tait CCDI monitoring and optional read-only interrogation."""
+"""Tait CCDI monitoring, optional queries and channel control."""

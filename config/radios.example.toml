@@ -4,6 +4,7 @@ model = "TM8100"
 device = "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4100"
 baud = 19200
 allow_queries = false
+allow_control = false
 retention_days = 14
 capture_timezone = "Australia/Perth"
 port = 8211
@@ -15,6 +16,7 @@ model = "TM8100"
 device = "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4101"
 baud = 19200
 allow_queries = false
+allow_control = false
 retention_days = 14
 capture_timezone = "Australia/Perth"
 port = 8212
@@ -26,9 +28,12 @@ model = "TM8200"
 device = "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4102"
 baud = 19200
 allow_queries = false
+allow_control = false
 retention_days = 14
 capture_timezone = "Australia/Perth"
 port = 8213
+# Verified on this TM8200 only. Check your own selector and readback before enabling.
+# scan_target = { zone = 2, selector = 1, group = 1 }
 capabilities = { receiver_activity = "enabled", channel_reporting = "enabled" }
 
 [radio4]
@@ -37,6 +42,7 @@ model = "TM8100"
 device = "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4103"
 baud = 19200
 allow_queries = false
+allow_control = false
 retention_days = 14
 capture_timezone = "Australia/Perth"
 port = 8214

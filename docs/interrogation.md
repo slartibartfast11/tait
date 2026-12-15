@@ -1,9 +1,11 @@
 # Read-only radio interrogation
 
 The daemon remains the sole owner of the serial port. It sends nothing on
-startup, reconnect, SSE subscriptions or GET requests. Each accepted POST
-sends one fixed CCDI command. No background probes, automatic retries,
-programmable keys, PTT or arbitrary command interface are provided.
+startup, reconnect, SSE subscriptions or GET requests. Each accepted query
+POST sends one fixed CCDI command. [Channel control](control.md) has
+separate endpoints and requires an additional opt-in. No background probes,
+automatic retries, programmable keys, PTT or arbitrary command interface
+are provided.
 
 ## Follow channel and receiver activity
 
@@ -84,7 +86,7 @@ replaces the cache. The previous successful result carries its own
 An empty successful response is possible. The display query reports
 refresh objects, so it cannot guarantee an exact visual replica.
 
-To disable, change the same key to false and restart that instance.
+To disable, set both `allow_control` and `allow_queries` to false and restart that instance.
 Replay never writes to a serial device, regardless of configuration.
 
 ## HTTP and CLI

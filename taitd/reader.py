@@ -23,6 +23,8 @@ class Radio:
     allow_queries: bool = False
     retention_days: int = 14
     capture_timezone: str = "Australia/Perth"
+    allow_control: bool = False
+    scan_target: dict[str, int] | None = None
 
     @classmethod
     def load(cls, path: Path, radio_id: str):
@@ -33,6 +35,18 @@ class Radio:
         radio = cls(**config[radio_id])
         if type(radio.allow_queries) is not bool:
             raise ValueError("allow_queries must be true or false")
+        if type(radio.allow_control) is not bool:
+            raise ValueError("allow_control must be true or false")
+        if radio.allow_control and not radio.allow_queries:
+            raise ValueError("allow_control requires allow_queries for channel verification")
+        scan = radio.scan_target
+        if scan is not None:
+            limits = {"zone": 99, "group": 9999, "selector": 9999}
+            if (radio.model != "TM8200" or not isinstance(scan, dict)
+                    or scan.keys() != limits.keys()
+                    or any(type(scan[k]) is not int or not 0 <= scan[k] <= limit
+                           for k, limit in limits.items())):
+                raise ValueError("Expected TM8200 scan_target with zone, group and selector")
         if radio.model not in ("TM8100", "TM8200"):
             raise ValueError(f"Unsupported model {radio.model!r}")
         if type(radio.baud) is not int or radio.baud <= 0:
