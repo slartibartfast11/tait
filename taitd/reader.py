@@ -4,7 +4,7 @@ import glob
 import os
 import tomllib
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
@@ -17,6 +17,8 @@ class Radio:
     model: Model
     device: str
     baud: int = 19200
+    port: int | None = None
+    capabilities: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Path, radio_id: str):
@@ -31,6 +33,14 @@ class Radio:
             raise ValueError("Expected a positive integer baud rate")
         if not all(isinstance(s, str) and s.strip() for s in (radio.name, radio.device)):
             raise ValueError("Expected non-empty name and device")
+        if radio.port is not None and (type(radio.port) is not int or not 1 <= radio.port <= 65535):
+            raise ValueError("Invalid HTTP port")
+        if not isinstance(radio.capabilities, dict) or any(
+            key not in ("receiver_activity", "channel_reporting", "display", "position")
+            or value not in ("enabled", "disabled", "unsupported", "unknown")
+            for key, value in radio.capabilities.items()
+        ):
+            raise ValueError("Invalid radio capabilities")
         return radio
 
     def resolve(self) -> str:
@@ -54,10 +64,7 @@ def serial_chunks(radio: Radio) -> Iterator[bytes]:
 
 def capture(chunks: Iterator[bytes], path: Path) -> Iterator[bytes]:
     """Create a private recording. Never truncate or append to an existing log."""
-    def private_open(name, flags):
-        return os.open(name, flags, 0o600)
-
-    with open(path, "xb", opener=private_open) as output:
+    with open_capture(path) as output:
         for chunk in chunks:
             output.write(chunk)
             output.flush()
@@ -66,3 +73,10 @@ def capture(chunks: Iterator[bytes], path: Path) -> Iterator[bytes]:
 
 def replay(stream: BinaryIO) -> Iterator[bytes]:
     return iter(lambda: stream.read(4096), b"")
+
+
+def open_capture(path: Path) -> BinaryIO:
+    def private_open(name, flags):
+        return os.open(name, flags, 0o600)
+
+    return open(path, "xb", opener=private_open)

@@ -1,0 +1,196 @@
+import asyncio
+import http.client
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from taitd.monitor import Monitor
+from taitd.reader import Radio
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = ROOT / "config/radios.example.toml"
+
+
+class HistoryTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.monitor = Monitor("radio3", Radio.load(CONFIG, "radio3"), history=3)
+
+    async def test_resume_filter_and_heartbeat(self):
+        m = self.monitor
+        m.transition("connected")
+        stream = m.events(filters=["channel.*"], heartbeat=0.01)
+        self.assertIn("event: radio.snapshot", await anext(stream))
+        last = m.snapshot()["id"]
+        m.feed(b"p0205C9\r.p0921202023863\r")
+        self.assertIn("event: channel.captured", await anext(stream))
+        self.assertEqual(await anext(stream), ": heartbeat\n\n")
+        resumed = m.events(last, ["receiver.busy"])
+        self.assertIn("event: receiver.busy", await anext(resumed))
+
+    async def test_gap_or_restart_resets(self):
+        m = self.monitor
+        m.transition("connected")
+        old = m.snapshot()["id"]
+        slow = m.events(old)
+        m.feed(b"p0205C9\r")
+        self.assertIn("receiver.busy", await anext(slow))
+        m.feed(b"p0206C8\rp0205C9\r" * 4)
+        self.assertIn("event: radio.reset", await anext(slow))
+        for last_id in (old, "previous:2", "bad", f"{m.session}:9999"):
+            self.assertIn("event: radio.reset", await anext(m.events(last_id)))
+        self.assertEqual(len(m.history), 3)
+
+    async def test_health_for_position_only_input(self):
+        m = Monitor("radio1", Radio.load(CONFIG, "radio1"))
+        m.transition("connected")
+        m.feed(b"\x80\x00\xff\r")
+        self.assertTrue(m.health()["connected"])
+        self.assertIsNotNone(m.health()["last_byte_at"])
+        self.assertIsNone(m.health()["last_progress_at"])
+        self.assertIsNone(m.snapshot()["channel"])
+        self.assertEqual(m.info()["capabilities"]["position"], "enabled")
+
+    async def test_partial_data_cannot_cross_reconnect(self):
+        m = self.monitor
+        m.transition("connected")
+        m.feed(b"p0205C9\rp092120")
+        m.transition("disconnected")
+        m.transition("connected")
+        m.feed(b"2023863\r")
+        self.assertIsNone(m.state.channel)
+        self.assertIsNone(m.state.busy)
+
+
+class ServerTests(unittest.TestCase):
+    """Exercise real loopback HTTP including a streaming client and USB replacement."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            self.port = sock.getsockname()[1]
+
+    def start(self, radio, *args, config=CONFIG):
+        self.proc = subprocess.Popen(
+            [sys.executable, "-m", "taitd.server", radio, "--config", config,
+             "--port", str(self.port), *args], cwd=ROOT,
+            stderr=subprocess.PIPE, text=True,
+        )
+        self.addCleanup(self.stop)
+
+    def stop(self):
+        self.proc.terminate()
+        try:
+            self.proc.wait(timeout=7)
+        finally:
+            if self.proc.poll() is None:
+                self.proc.kill()
+                self.proc.wait()
+            self.proc.stderr.close()
+
+    def request(self, path, headers=None, method="GET"):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
+        streaming = False
+        try:
+            conn.request(method, "/api/v1/" + path, headers=headers or {})
+            response = conn.getresponse()
+            if response.getheader("Content-Type", "").startswith("text/event-stream"):
+                streaming = True
+                self.addCleanup(conn.close)
+                self.addCleanup(response.close)
+                return response
+            return response.status, json.loads(response.read())
+        finally:
+            if not streaming:
+                conn.close()
+
+    def wait_for(self, path, key, value):
+        deadline = time.monotonic() + 9
+        last = None
+        while time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                self.fail(self.proc.stderr.read())
+            try:
+                code, last = self.request(path)
+                if last[key] == value:
+                    return code, last
+            except ConnectionRefusedError:
+                pass
+            time.sleep(0.03)
+        self.fail(f"Waiting for {key}={value}, last reply {last}")
+
+    def event(self, stream):
+        lines = []
+        while True:
+            line = stream.readline()
+            self.assertTrue(line)
+            if line == b"\n":
+                break
+            lines.append(line.decode().strip())
+        item = json.loads(lines[2].removeprefix("data: "))
+        self.assertEqual(lines[:2], ["id: " + item["id"], "event: " + item["event"]])
+        return item
+
+    def test_offline_http(self):
+        self.start("radio3", "--replay", ROOT / "tests/fixtures/high.txt")
+        code, health = self.wait_for("health", "phase", "complete")
+        self.assertEqual(code, 200)
+        self.assertFalse(health["connected"])
+        self.assertEqual(self.request("info")[1]["model"], "TM8200")
+        self.assertEqual(self.request("channel")[1]["channel"]["mode"], "invalid")
+        self.assertEqual(self.request("events?types=bad")[0], 400)
+        status, recent = self.request("events/recent?types=channel.*&limit=2")
+        self.assertEqual(status, 200)
+        self.assertEqual([e["event"] for e in recent], ["channel.temporary", "channel.invalid"])
+        self.assertEqual(self.request("events/recent?limit=999")[0], 422)
+        self.assertEqual(self.request("status", method="POST")[0], 405)
+        stream = self.request("events?types=channel.*", {"Last-Event-ID": "0"})
+        first = self.event(stream)
+        self.assertEqual(first["event"], "channel.scanning")
+        stream.close()
+        resumed = self.request("events?types=channel.*", {"Last-Event-ID": first["id"]})
+        self.assertEqual(self.event(resumed)["event"], "channel.captured")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux serial service")
+    def test_unplug_and_reconnect(self):
+        device = self.directory / "port"
+        config = self.directory / "config.toml"
+        config.write_text(f'[test]\nname="UHF"\nmodel="TM8100"\ndevice="{device}"\n')
+        recording = self.directory / "test.bin"
+        self.start("test", "--live", "--capture", recording, config=config)
+        self.assertEqual(self.wait_for("health", "phase", "disconnected")[0], 503)
+
+        def plug():
+            master, slave = os.openpty()
+            self.addCleanup(os.close, slave)
+            device.symlink_to(os.ttyname(slave))
+            self.wait_for("health", "connected", True)
+            return master
+
+        master = plug()
+        stream = self.request("events", {})
+        self.assertEqual(self.event(stream)["event"], "radio.snapshot")
+        payload = b"\xff\x00\rp0205C9\r"
+        os.write(master, payload)
+        first = self.event(stream)
+        self.assertTrue(first["busy"])
+        self.assertIsNone(first["channel"])
+        self.assertEqual(recording.read_bytes(), payload)
+        device.unlink()
+        os.close(master)
+        self.assertEqual(self.event(stream)["event"], "radio.disconnected")
+        self.assertIsNone(self.request("status")[1]["busy"])
+        new = plug()
+        self.addCleanup(os.close, new)
+        os.write(new, b"p0206C8\r")
+        self.wait_for("status", "busy", False)
+        self.assertEqual(recording.read_bytes(), payload + b"p0206C8\r")
+        self.assertEqual(recording.stat().st_mode & 0o077, 0)

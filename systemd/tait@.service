@@ -1,0 +1,23 @@
+[Unit]
+Description=Tait passive radio monitor (%i)
+After=local-fs.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+SupplementaryGroups=dialout
+WorkingDirectory=/opt/tait
+ExecStart=/opt/tait/.venv/bin/python -m taitd.server %i --config /etc/tait/radios.toml --live
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=10s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=multi-user.target
