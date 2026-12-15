@@ -1,9 +1,12 @@
 """Incremental decoding of the observed Tait channel and carrier reports."""
 
 import re
+
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Literal
+
+from .position import START
 
 Model = Literal["TM8100", "TM8200"]
 
@@ -33,7 +36,9 @@ class ProgressReader:
     """Extract checked progress parameters from serial or grabserial records."""
 
     def __init__(self, on_frame: Callable[[str, str, bytes], None] | None = None,
-                 on_invalid: Callable[[str], None] | None = None):
+                 on_invalid: Callable[[str], None] | None = None,
+                 on_burst: Callable[[bytes], None] | None = None):
+        self.on_burst = on_burst
         self.on_invalid = on_invalid
         self.on_frame = on_frame
         self._pending = bytearray()
@@ -57,6 +62,9 @@ class ProgressReader:
         record = bytes(self._pending)
         self._pending.clear()
         self._overflow = False
+        burst = START.search(record) if self.on_burst else None
+        if burst:
+            record, binary = record[:burst.start()], record[burst.start():]
         offset = 0
         while match := _HEADER.search(record, offset):
             ident = match[1].decode("ascii")
@@ -82,6 +90,9 @@ class ProgressReader:
                 self.on_frame(ident, payload, frame)
             if ident == "p":
                 yield payload
+        if burst:
+            self.on_burst(binary)
+
 
 
 @dataclass(frozen=True)
