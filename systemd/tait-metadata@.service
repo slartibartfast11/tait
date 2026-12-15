@@ -1,0 +1,22 @@
+[Unit]
+Description=Tait channel metadata for %i
+Wants=tait@%i.service
+After=tait@%i.service
+
+[Service]
+Type=simple
+User=tait-metadata
+WorkingDirectory=/opt/tait
+ExecStart=/opt/tait/.venv/bin/python -m taitd.metadata %i --config /etc/tait/radios.toml --publish
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/shm
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=multi-user.target
