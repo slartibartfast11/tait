@@ -1,3 +1,4 @@
+import http.client
 import io
 import json
 import os
@@ -9,7 +10,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from urllib.request import urlopen
+from unittest.mock import patch
 
 from taitd.metadata import ConfigurationError, Output, destination, render, snapshots
 from taitd.monitor import Monitor
@@ -97,13 +98,39 @@ class MetadataTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "Linux serial service")
 class EndToEndTests(unittest.TestCase):
-    def wait_until(self, check):
+    def wait_for(self, description, observe, expected):
         deadline = time.monotonic() + 10
+        last = None
         while time.monotonic() < deadline:
-            if check():
+            last = observe()
+            if last == expected:
                 return
             time.sleep(0.03)
-        self.fail(f"Timeout waiting for {check}")
+        self.fail(f"Timeout waiting for {description}: expected {expected!r}, last observed {last!r}")
+
+    def wait_for_api(self, proc, port, endpoint, key, expected):
+        # Use direct loopback just like the metadata client. A proxy must
+        # never handle requests to the private test server.
+        deadline = time.monotonic() + 10
+        last = None
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                self.fail(f"Daemon exited with {proc.returncode}: {proc.stderr.read()}")
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+            try:
+                conn.request("GET", f"/api/v1/{endpoint}")
+                with conn.getresponse() as res:
+                    body = json.load(res)
+                    last = (res.status, body)
+                    if res.status == 200 and body[key] == expected:
+                        return
+            except (ConnectionRefusedError, ConnectionResetError, TimeoutError) as exc:
+                last = repr(exc)
+            finally:
+                conn.close()
+            time.sleep(0.03)
+        self.fail(f"Timeout waiting for {endpoint}.{key}={expected!r} on port {port}, "
+                  f"last response: {last!r}")
 
     def launch(self, *args):
         proc = subprocess.Popen([sys.executable, "-m", *args], cwd=ROOT,
@@ -121,6 +148,7 @@ class EndToEndTests(unittest.TestCase):
         self.addCleanup(cleanup)
         return proc
 
+    @patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:1", "no_proxy": "", "NO_PROXY": ""})
     def test_live_daemon_restart(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -139,21 +167,21 @@ class EndToEndTests(unittest.TestCase):
 
         def start_server():
             proc = self.launch("taitd.server", *base, "--live")
-            def ready():
-                self.assertIsNone(proc.poll())
-                try:
-                    with urlopen(f"http://127.0.0.1:{port}/api/v1/status", timeout=2) as res:
-                        return json.load(res)["channel"] is not None
-                except OSError:
-                    return False
-            def send():
-                os.write(master, b".p092110200126E\r")
-                return ready()
-            self.wait_until(send)
+            # Opening a serial device can flush its input. Send exactly one
+            # complete report after the daemon confirms that the port is open.
+            self.wait_for_api(proc, port, "health", "connected", True)
+            os.write(master, b".p092110200126E\r")
+            self.wait_for_api(proc, port, "status", "channel", {
+                "mode": "scanning", "zone": 2, "channel": None, "group": 12,
+            })
             return proc
 
         def expect(label):
-            self.wait_until(lambda: target.exists() and target.read_bytes() == label)
+            def observe():
+                if client.poll() is not None and client.returncode != 0:
+                    self.fail(f"Metadata client exited with {client.returncode}: {client.stderr.read()}")
+                return target.read_bytes() if target.exists() else None
+            self.wait_for(str(target), observe, label)
 
         server = start_server()
         client = self.launch("taitd.metadata", *base, "--outdir", root)
