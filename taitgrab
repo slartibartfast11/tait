@@ -1,0 +1,194 @@
+#!/bin/bash
+# start_tait_radios.sh
+#
+# Byte-faithful logging + channel-metadata decoding for Tait TM8000-series radios.
+#
+# Key detail:
+# - grabserial3.py writes the log file, and with --tee-stdout it ALSO streams the same records to stdout
+#   so the downstream decoder (cddi_channel.php) actually receives input.
+
+set -u
+set -o pipefail
+
+BASE_DIR="/usr/local/grabserial"
+PYTHON_BIN="/usr/bin/python"
+GRABSERIAL="${BASE_DIR}/grabserial3.py"
+LOGGER="${BASE_DIR}/cddi_channel.php"
+#UPDATE_VPS="${BASE_DIR}/update-vps"
+UPDATE_VPS="${BASE_DIR}/update-vps.php"
+
+PID_DIR="/run/grabserial"
+LOG_DIR="/tmp"
+OUT_DIR="/run/shm"
+
+BAUD="19200"
+
+mkdir -p "${PID_DIR}"
+
+log() {
+    printf '%s\n' "$*"
+}
+
+die() {
+    printf 'ERROR: %s\n' "$*" >&2
+    exit 1
+}
+
+require_file() {
+    local path="$1"
+    [ -e "${path}" ] || die "Missing: ${path}"
+}
+
+stop_pidfile() {
+    local pidfile="$1"
+    local name="$2"
+
+    if [ ! -f "${pidfile}" ]; then
+        return 0
+    fi
+
+    local pid
+    pid="$(cat "${pidfile}" 2>/dev/null || true)"
+
+    if [ -z "${pid}" ]; then
+        rm -f "${pidfile}"
+        return 0
+    fi
+
+    if kill -0 "${pid}" 2>/dev/null; then
+        log "Stopping ${name} (pid ${pid})"
+        kill "${pid}" 2>/dev/null || true
+
+        local i
+        for i in 1 2 3 4 5 6 7 8 9 10; do
+            if ! kill -0 "${pid}" 2>/dev/null; then
+                break
+            fi
+            sleep 0.2
+        done
+
+        if kill -0 "${pid}" 2>/dev/null; then
+            log "Killing ${name} (pid ${pid})"
+            kill -9 "${pid}" 2>/dev/null || true
+        fi
+    fi
+
+    rm -f "${pidfile}"
+}
+
+resolve_device_glob() {
+    local pattern="$1"
+
+    local matches
+    IFS=$'\n' read -r -d '' -a matches < <(compgen -G "${pattern}" && printf '\0')
+
+    if [ "${#matches[@]}" -lt 1 ]; then
+        return 1
+    fi
+
+    local candidate
+    candidate="${matches[0]}"
+
+    local dev
+    dev="$(readlink -e "${candidate}" 2>/dev/null || true)"
+    if [ -n "${dev}" ] && [ -c "${dev}" ]; then
+        printf '%s\n' "${dev}"
+        return 0
+    fi
+
+    return 1
+}
+
+start_pipeline() {
+    local dev="$1"
+    local rid="$2"
+    local label="$3"
+    local enable_logger="$4"
+
+    local raw_log="${LOG_DIR}/${rid}.log"
+    local pidfile="${PID_DIR}/${rid}.pid"
+
+    mkdir -p "${OUT_DIR}"
+    : > "${OUT_DIR}/${label}.log" 2>/dev/null || true
+
+    log "Starting ${rid}: ${label} on ${dev}"
+
+    if [ "${enable_logger}" = "1" ]; then
+        bash -c "
+            exec \"${PYTHON_BIN}\" \"${GRABSERIAL}\" \
+                -d \"${dev}\" -b \"${BAUD}\" -T --split lf --crtonewline --tee-stdout -o \"${raw_log}\" \
+            | php \"${LOGGER}\" \"${label}\"
+        " >/dev/null 2>&1 &
+        echo "$!" > "${pidfile}"
+    else
+        bash -c "
+            exec \"${PYTHON_BIN}\" \"${GRABSERIAL}\" \
+                -d \"${dev}\" -b \"${BAUD}\" -T --split lf --crtonewline -o \"${raw_log}\"
+        " >/dev/null 2>&1 &
+        echo "$!" > "${pidfile}"
+    fi
+}
+
+start_update_vps() {
+    local pidfile="${PID_DIR}/update-vps.pid"
+
+    if [ ! -x "${UPDATE_VPS}" ]; then
+        log "Skipping update-vps (not found or not executable): ${UPDATE_VPS}"
+        return 0
+    fi
+
+    log "Starting update-vps"
+    "${UPDATE_VPS}" >/dev/null 2>&1 &
+    echo "$!" > "${pidfile}"
+}
+
+stop_all() {
+    stop_pidfile "${PID_DIR}/radio1.pid" "radio1"
+    stop_pidfile "${PID_DIR}/radio2.pid" "radio2"
+    stop_pidfile "${PID_DIR}/radio3.pid" "radio3"
+    stop_pidfile "${PID_DIR}/radio4.pid" "radio4"
+    stop_pidfile "${PID_DIR}/update-vps.pid" "update-vps"
+}
+
+main() {
+    require_file "${PYTHON_BIN}"
+    require_file "${GRABSERIAL}"
+    require_file "${LOGGER}"
+
+    stop_all
+
+    local dev1 dev2 dev3 dev4
+    dev1="$(resolve_device_glob "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4100" || true)"
+    dev2="$(resolve_device_glob "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4101" || true)"
+    dev3="$(resolve_device_glob "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4102" || true)"
+    dev4="$(resolve_device_glob "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4103" || true)"
+
+    if [ -n "${dev1}" ]; then
+        start_pipeline "${dev1}" "radio1" "6AR" "0"
+    else
+        log "radio1: device not found"
+    fi
+
+    if [ -n "${dev2}" ]; then
+        start_pipeline "${dev2}" "radio2" "VHF Mid" "1"
+    else
+        log "radio2: device not found"
+    fi
+
+    if [ -n "${dev3}" ]; then
+        start_pipeline "${dev3}" "radio3" "VHF Hi" "1"
+    else
+        log "radio3: device not found"
+    fi
+
+    if [ -n "${dev4}" ]; then
+        start_pipeline "${dev4}" "radio4" "UHF" "0"
+    else
+        log "radio4: device not found"
+    fi
+
+    start_update_vps
+    log "Done."
+}
+
+main "$@"
