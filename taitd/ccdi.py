@@ -13,7 +13,7 @@ Model = Literal["TM8100", "TM8200"]
 # Match known reply types at a record boundary, after the command prompt
 # or after a grabserial timestamp. Payloads (especially LCD text) may
 # contain spaces, punctuation and even strings resembling other frames.
-_HEADER = re.compile(rb"(?<![A-Za-z0-9])([pemvnd])([0-9a-fA-F]{2})")
+_HEADER = re.compile(rb"(?<![A-Za-z0-9])([pemvndj])([0-9a-fA-F]{2})")
 
 
 def checksum(body: bytes) -> bytes:

@@ -14,8 +14,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .control import control
-from .monitor import Monitor
-from .queries import QueryError
+from .monitor import Monitor, now
+from .queries import CCTM, QueryError
 from .recording import DailyCapture
 from .reader import Radio, open_capture
 
@@ -143,6 +143,8 @@ def create_app(radio_id, radio, *, replay_path=None, capture_path=None, capture_
             raise HTTPException(409, "Queries are unavailable in replay")
         try:
             result = await monitor.queries.run(name, trace)
+            if name in CCTM:
+                result.update(busy=monitor.state.busy, read_at=now())
         except QueryError as exc:
             body = {"detail": str(exc), "radio": radio_id, "query": name}
             if trace:

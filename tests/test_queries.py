@@ -24,7 +24,8 @@ class Port:
 
 class ProtocolTests(unittest.TestCase):
     def test_known_commands(self):
-        expected = {"model": b"q010FE\r", "versions": b"q013FB\r", "serial": b"q014FA\r",
+        expected = {"rssi": b"q0450635D\r", "rssi-raw": b"q0450645C\r",
+                    "temperature": b"q0450475B\r", "model": b"q010FE\r", "versions": b"q013FB\r", "serial": b"q014FA\r",
                     "channel": b"f03052A0\r", "display": b"q0270C6\r"}
         self.assertEqual({name: encode_frame(command, params)
                           for name, (command, params, _) in QUERIES.items()}, expected)
@@ -67,6 +68,48 @@ class QueryTests(unittest.IsolatedAsyncioTestCase):
         request = await asyncio.wait_for(self.port.writes.get(), 1)
         self.assertEqual(request, encode_frame(*QUERIES[name][:2]))
         return task
+
+    def use_tm8100(self):
+        self.monitor = Monitor("radio1", replace(RADIO, model="TM8100",
+                                                capabilities={"position": "enabled"}))
+        self.q = self.monitor.queries
+        self.q.attach(self.port)
+        self.monitor.transition("connected")
+
+    async def test_cctm_model_gate(self):
+        for name in ("rssi", "rssi-raw", "temperature"):
+            self.assertEqual(self.q.info()["queries"][name], "unavailable")
+            with self.assertRaises(QueryError):
+                await self.q.run(name)
+        self.assertTrue(self.port.writes.empty())
+
+    async def test_average_ignores_unrelated_and_corrupt_frames(self):
+        self.use_tm8100()
+        task = await self.begin("rssi")
+        for b in b".j07064-784C5\r.j07063-82300\r.j07063-823CC\r.":
+            self.monitor.feed(bytes([b]))
+        result = await task
+        self.assertEqual((result["raw"], result["rssi_db"]), (-823, -82.3))
+        self.assertEqual(result["trace"], [{"tx": "q0450635D\r"}, {"rx": "j07063-823CC"}])
+
+    async def test_bad_rssi(self):
+        self.use_tm8100()
+        for payload in ("064", "064-3.2", "06432768"):
+            task = await self.begin("rssi-raw")
+            self.monitor.feed(encode_frame("j", payload))
+            with self.assertRaises(QueryError) as error:
+                await task
+            self.assertEqual(error.exception.status, 502)
+            self.assertEqual(len(error.exception.trace), 2)
+
+    async def test_temperature_examples(self):
+        self.use_tm8100()
+        task = await self.begin("temperature")
+        self.monitor.feed(b".j050472331\r.j06047481F8\r")
+        self.assertEqual((await task)["values"], [23, 481])
+        task = await self.begin("temperature")
+        self.monitor.feed(b".j050472331\r")
+        self.assertEqual((await task)["values"], [23])
 
     async def test_fragmented_model_with_progress(self):
         task = await self.begin("model")

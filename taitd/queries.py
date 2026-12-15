@@ -10,7 +10,9 @@ from time import monotonic
 from .ccdi import decode_channel, encode_frame
 
 # No caller-supplied identifiers, arguments or arbitrary serial writes.
+CCTM = {"rssi": "063", "rssi-raw": "064", "temperature": "047"}
 QUERIES = {
+    **{name: ("q", "5" + code, "j") for name, code in CCTM.items()},
     "model": ("q", "0", "m"),
     "versions": ("q", "3", "v"),
     "serial": ("q", "4", "n"),
@@ -53,6 +55,7 @@ class Reply:
         self.future = asyncio.get_running_loop().create_future()
         self.bytes_seen = 0
         self.versions = {}
+        self.temperatures = []
         self.objects = None
         self.timer = None
         self.trace = []
@@ -68,6 +71,11 @@ class Reply:
                 "missing": sorted({"00", "01", "02", "03"} - self.versions.keys()),
             })
 
+    def finish_temperature(self):
+        # 047 can return a second result. The wire format has no unit tag.
+        if not self.future.done():
+            self.future.set_result({"command": "047", "values": list(self.temperatures)})
+
     def receive(self, ident, data, frame):
         if self.future.done():
             return
@@ -78,6 +86,8 @@ class Reply:
                 422 if code == "01" else 502, f"CCDI {data}: {ERRORS.get(code, 'transaction error')}"))
             return
         if ident != QUERIES[self.name][2] or (ident == "p" and not data.startswith("21")):
+            return
+        if ident == "j" and data[:3] != CCTM[self.name]:
             return
         self.record("rx", frame)
         if self.errors_only:
@@ -91,6 +101,22 @@ class Reply:
             self.future.set_result(result)
 
     def decode(self, data):
+        if self.name in CCTM:
+            if not re.fullmatch(r"[+-]?[0-9]{1,5}", data[3:]):
+                raise ValueError("Invalid CCTM numeric result")
+            value = int(data[3:])
+            if self.name == "temperature":
+                if not -1200 <= value <= 1200:
+                    raise ValueError("Invalid temperature result")
+                self.temperatures.append(value)
+                if len(self.temperatures) == 2:
+                    self.finish_temperature()
+                else:
+                    self.timer = asyncio.get_running_loop().call_later(0.4, self.finish_temperature)
+                return None
+            if not -32768 <= value <= 32767:
+                raise ValueError("Invalid RSSI result")
+            return {"command": data[:3], "raw": value, "rssi_db": value / 10}
         if self.name == "model":
             if not re.fullmatch(r"\d{5}\.\d{2}", data):
                 raise ValueError("Invalid model response")
@@ -172,6 +198,8 @@ class Queries:
                 reply.future.set_exception(QueryError(502, "Corrupt multi-frame CCDI response"))
 
     def available(self, name):
+        if name in CCTM and self.radio.model != "TM8100":
+            return False
         if name == "display" and self.radio.model != "TM8200":
             return False
         capability = {"display": "display", "channel": "channel_reporting"}.get(name)
