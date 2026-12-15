@@ -1,15 +1,30 @@
 """Incremental decoding of the observed Tait channel and carrier reports."""
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Literal
 
 Model = Literal["TM8100", "TM8200"]
 
-# This reader only recognises ASCII progress messages. Keep the binary
-# capture intact for later SDM decoding, even across CR/LF inside payloads.
-_PROGRESS = re.compile(rb"(?<![A-Za-z0-9])p([0-9a-fA-F]{2})([0-9a-fA-F]+)")
+# Match known reply types at a record boundary, after the command prompt
+# or after a grabserial timestamp. Payloads (especially LCD text) may
+# contain spaces, punctuation and even strings resembling other frames.
+_HEADER = re.compile(rb"(?<![A-Za-z0-9])([pemvnd])([0-9a-fA-F]{2})")
+
+
+def checksum(body: bytes) -> bytes:
+    return f"{-sum(body) & 255:02X}".encode("ascii")
+
+
+def encode_frame(ident: str, payload: str) -> bytes:
+    data = payload.encode("ascii")
+    if not re.fullmatch("[a-z]", ident) or len(data) > 255 or not payload.isprintable():
+        raise ValueError("Invalid CCDI packet")
+    body = f"{ident}{len(data):02X}".encode("ascii") + data
+    return body + checksum(body) + b"\r"
+
+
 _MODES = {"0": "selected", "1": "scanning", "2": "captured",
           "3": "temporary", "9": "invalid"}
 
@@ -17,7 +32,10 @@ _MODES = {"0": "selected", "1": "scanning", "2": "captured",
 class ProgressReader:
     """Extract checked progress parameters from serial or grabserial records."""
 
-    def __init__(self):
+    def __init__(self, on_frame: Callable[[str, str, bytes], None] | None = None,
+                 on_invalid: Callable[[str], None] | None = None):
+        self.on_invalid = on_invalid
+        self.on_frame = on_frame
         self._pending = bytearray()
         self._overflow = False
         self.rejected = 0
@@ -39,13 +57,31 @@ class ProgressReader:
         record = bytes(self._pending)
         self._pending.clear()
         self._overflow = False
-        for match in _PROGRESS.finditer(record):
-            frame = match[0]
-            size = int(match[1], 16)
-            if len(frame) != size + 5 or (sum(frame[:-2]) + int(frame[-2:], 16)) % 256:
+        offset = 0
+        while match := _HEADER.search(record, offset):
+            ident = match[1].decode("ascii")
+            end = match.end() + int(match[2], 16) + 2
+            frame = record[match.start():end]
+            offset = match.end()
+            if (end > len(record) or checksum(frame[:-2]) != frame[-2:].upper()
+                    or (end < len(record) and record[end] in b"0123456789abcdefABCDEF")):
+                if ident == "p" or self.on_invalid:
+                    self.rejected += 1
+                if self.on_invalid:
+                    self.on_invalid(ident)
+                continue
+            offset = end
+            try:
+                payload = frame[3:-2].decode("ascii")
+            except UnicodeDecodeError:
+                if self.on_invalid:
+                    self.on_invalid(ident)
                 self.rejected += 1
                 continue
-            yield frame[3:-2].decode("ascii")
+            if self.on_frame:
+                self.on_frame(ident, payload, frame)
+            if ident == "p":
+                yield payload
 
 
 @dataclass(frozen=True)

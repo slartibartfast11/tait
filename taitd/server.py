@@ -1,4 +1,4 @@
-"""Read-only, single-radio HTTP service for Linux."""
+"""Single-radio monitoring and explicitly requested read-only CCDI queries."""
 
 import argparse
 import asyncio
@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .monitor import Monitor
+from .queries import QueryError
 from .recording import DailyCapture
 from .reader import Radio, open_capture
 
@@ -26,9 +27,10 @@ async def serial_input(monitor, recording, retry=3):
     while True:
         try:
             device = radio.resolve()
-            with serial.Serial(device, radio.baud, timeout=0, exclusive=True) as port:
+            with serial.Serial(device, radio.baud, timeout=0, write_timeout=0.2, exclusive=True) as port:
                 loop = asyncio.get_running_loop()
                 readable = asyncio.Event()
+                monitor.queries.attach(port)
                 monitor.transition("connected")
                 while True:
                     readable.clear()
@@ -53,7 +55,9 @@ async def serial_input(monitor, recording, retry=3):
             if monitor.error != str(exc):
                 LOG.warning("Serial input unavailable: %s", exc)
             monitor.transition("disconnected", str(exc))
-            await asyncio.sleep(retry)
+        finally:
+            monitor.queries.detach()
+        await asyncio.sleep(retry)
 
 
 async def replay_input(monitor, path):
@@ -118,6 +122,33 @@ def create_app(radio_id, radio, *, replay_path=None, capture_path=None, capture_
     @app.get("/api/v1/info")
     async def info():
         return monitor.info()
+
+    @app.get("/api/v1/queries")
+    async def queries():
+        return {"radio": radio_id, "connected": monitor.phase == "connected",
+                **monitor.queries.info()}
+
+    @app.get("/api/v1/display")
+    async def display():
+        return {"radio": radio_id, "display": monitor.queries.display}
+
+    @app.post("/api/v1/query/{name}")
+    async def query(name: str, trace: bool = False, x_tait_radio: str | None = Header(default=None)):
+        # Require an explicit target and a non-simple header. Cross-origin
+        # browser forms must never cause serial writes.
+        if x_tait_radio != radio_id:
+            raise HTTPException(403, "Set X-Tait-Radio to the configured radio ID")
+        if replay_path is not None:
+            raise HTTPException(409, "Queries are unavailable in replay")
+        try:
+            result = await monitor.queries.run(name, trace)
+        except QueryError as exc:
+            body = {"detail": str(exc), "radio": radio_id, "query": name}
+            if trace:
+                body["trace"] = exc.trace
+            return JSONResponse(body, status_code=exc.status, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"radio": radio_id, "query": name, **result},
+                            headers={"Cache-Control": "no-store"})
 
     @app.get("/api/v1/status")
     async def status():

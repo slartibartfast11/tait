@@ -1,4 +1,4 @@
-# One passive service per radio
+# One monitoring service per radio
 
 This version exposes receiver and channel reports on IPv4 loopback. Keep
 the existing production readers and updater running for the offline trial.
@@ -57,8 +57,9 @@ restriction. Radio1's position capability describes the input only.
 
 ## API contract
 
-All routes use GET under `/api/v1`. Local users can read the unauthenticated API.
-Keep it on loopback. No command, raw data or GPS endpoints are exposed.
+The monitoring routes below use GET under `/api/v1`. Local users can read
+the unauthenticated API. Keep it on loopback. Only the optional
+[query endpoints](interrogation.md) can send fixed serial requests.
 
 | Path | Result |
 |---|---|
@@ -98,7 +99,7 @@ cannot block serial acquisition.
 Only use a free serial port. The legacy reader does not take the advisory
 lock. Starting both on one device can split traffic. Verify the resolved
 device, its dialout permissions and ownership with `fuser` before use.
-Opening a port can change modem control lines. No CCDI commands are sent.
+Opening a port can change modem control lines. No CCDI commands are sent automatically.
 
 For a manual bench run replace `--replay FILE` with `--live`. Add
 `--capture /private/path/new.bin` to retain exact serial bytes. This mode

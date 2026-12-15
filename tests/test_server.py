@@ -2,6 +2,7 @@ import asyncio
 import http.client
 import json
 import os
+import select
 import socket
 import subprocess
 import sys
@@ -144,6 +145,7 @@ class ServerTests(unittest.TestCase):
         code, health = self.wait_for("health", "phase", "complete")
         self.assertEqual(code, 200)
         self.assertFalse(health["connected"])
+        self.assertEqual(self.request("query/model", {"X-Tait-Radio": "radio3"}, "POST")[0], 409)
         self.assertEqual(self.request("info")[1]["model"], "TM8200")
         self.assertEqual(self.request("channel")[1]["channel"]["mode"], "invalid")
         self.assertEqual(self.request("events?types=bad")[0], 400)
@@ -160,6 +162,78 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.event(resumed)["event"], "channel.captured")
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux serial service")
+    def test_passive_watch(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        config = self.directory / "watch.toml"
+        config.write_text(f'[radio3]\nname="VHF Hi"\nmodel="TM8200"\n'
+                          f'device="{os.ttyname(slave)}"\nport={self.port}\n')
+        self.start("radio3", "--live", config=config)
+        self.wait_for("health", "connected", True)
+        with subprocess.Popen(
+            [sys.executable, "-m", "taitd.ctl", "radio3", "watch", "--config", config],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=ROOT, text=True,
+        ) as proc:
+            try:
+                for frame, expected in [
+                    (b"", "channel unknown | RX unknown"),
+                    (b".p0205C9\r", "channel unknown | RX busy"),
+                    (b".p0921202023863\r", "captured | zone 2 | channel 238 | RX busy"),
+                    (b".p0206C8\r", "captured | zone 2 | channel 238 | RX idle"),
+                ]:
+                    if frame:
+                        os.write(master, frame)
+                    self.assertTrue(select.select([proc.stdout], [], [], 3)[0])
+                    self.assertEqual(proc.stdout.readline().strip(),
+                                     "radio3 | serial | connected | " + expected)
+                self.assertFalse(select.select([master], [], [], 0.1)[0])
+            finally:
+                proc.terminate()
+                proc.communicate(timeout=5)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux serial service")
+    def test_cli_to_radio_with_interleaved_progress(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        config = self.directory / "interrogate.toml"
+        config.write_text(f'[radio3]\nname="VHF Hi"\nmodel="TM8200"\n'
+                          f'device="{os.ttyname(slave)}"\nport={self.port}\nallow_queries=true\n')
+        self.start("radio3", "--live", config=config)
+        self.wait_for("health", "connected", True)
+        self.assertEqual(self.request("query/display", method="POST")[0], 403)
+        self.assertEqual(self.request("query/raw", {"X-Tait-Radio": "radio3"}, "POST")[0], 404)
+        self.assertIsNone(self.request("display")[1]["display"])
+        self.assertFalse(select.select([master], [], [], 0.1)[0])
+        stream = self.request("events?types=channel.*", {})
+        self.event(stream)
+
+        def query(name, command, reply):
+            with subprocess.Popen(
+                [sys.executable, "-m", "taitd.ctl", "radio3", name, "--config", config,
+                 "--trace", "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                cwd=ROOT, text=True,
+            ) as proc:
+                self.assertTrue(select.select([master], [], [], 3)[0])
+                self.assertEqual(os.read(master, 256), command)
+                os.write(master, reply)
+                out, err = proc.communicate(timeout=6)
+                self.assertEqual(proc.returncode, 0, err)
+                return json.loads(out)
+
+        model = query("model", b"q010FE\r", b".m0812103.03A3\r.")
+        self.assertEqual(model["model"], "TM8200")
+        display = query("display", b"q0270C6\r",
+                        b".d0100B\r.p0205C9\r.d0E107803E005Menu85\r.p0921202023863\r.d02F0C4\r.")
+        self.assertEqual(display["objects"][0]["text"], "Menu")
+        self.assertEqual(self.event(stream)["channel"]["channel"], 238)
+        self.assertEqual(self.request("display")[1]["display"]["objects"], display["objects"])
+        self.assertEqual(self.request("queries")[1]["queries"]["display"], "confirmed")
+        self.assertTrue(self.request("status")[1]["busy"])
+        self.assertFalse(select.select([master], [], [], 0.1)[0])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux serial service")
     def test_daily_capture_and_health(self):
         master, slave = os.openpty()
         self.addCleanup(os.close, master)
@@ -172,6 +246,8 @@ class ServerTests(unittest.TestCase):
         self.start("test", "--live", "--capture-dir", self.directory, config=config)
         _, initial = self.wait_for("health", "connected", True)
         self.assertFalse(old.exists())
+        self.assertEqual(self.request("query/model", {"X-Tait-Radio": "test"}, "POST")[0], 403)
+        self.assertFalse(select.select([master], [], [], 0.1)[0])
         self.assertEqual(initial["capture"]["retention_days"], 3)
         self.assertIsNone(initial["capture"]["file"])
         data = b"\x00\xff\x81\r\np0205C9\r"
