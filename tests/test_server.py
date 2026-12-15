@@ -162,6 +162,37 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.event(resumed)["event"], "channel.captured")
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux serial service")
+    def test_passive_watch(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        config = self.directory / "watch.toml"
+        config.write_text(f'[radio3]\nname="VHF Hi"\nmodel="TM8200"\n'
+                          f'device="{os.ttyname(slave)}"\nport={self.port}\n')
+        self.start("radio3", "--live", config=config)
+        self.wait_for("health", "connected", True)
+        with subprocess.Popen(
+            [sys.executable, "-m", "taitd.ctl", "radio3", "watch", "--config", config],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=ROOT, text=True,
+        ) as proc:
+            try:
+                for frame, expected in [
+                    (b"", "channel unknown | RX unknown"),
+                    (b".p0205C9\r", "channel unknown | RX busy"),
+                    (b".p0921202023863\r", "captured | zone 2 | channel 238 | RX busy"),
+                    (b".p0206C8\r", "captured | zone 2 | channel 238 | RX idle"),
+                ]:
+                    if frame:
+                        os.write(master, frame)
+                    self.assertTrue(select.select([proc.stdout], [], [], 3)[0])
+                    self.assertEqual(proc.stdout.readline().strip(),
+                                     "radio3 | serial | connected | " + expected)
+                self.assertFalse(select.select([master], [], [], 0.1)[0])
+            finally:
+                proc.terminate()
+                proc.communicate(timeout=5)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux serial service")
     def test_cli_to_radio_with_interleaved_progress(self):
         master, slave = os.openpty()
         self.addCleanup(os.close, master)

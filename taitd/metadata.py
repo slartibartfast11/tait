@@ -43,10 +43,11 @@ def snapshots(response):
             yield item
 
 
-def subscribe(port):
+def subscribe(port, *, include_receiver=False):
     # A fresh snapshot is authoritative. Never backfill stale labels after downtime.
+    path = EVENTS + (",receiver.*" if include_receiver else "")
     with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=45)) as conn:
-        conn.request("GET", EVENTS, headers={"Accept": "text/event-stream"})
+        conn.request("GET", path, headers={"Accept": "text/event-stream"})
         with conn.getresponse() as response:
             if response.status != 200 or response.headers.get_content_type() != "text/event-stream":
                 raise ConnectionError(f"unexpected SSE response: HTTP {response.status}")

@@ -6,9 +6,11 @@ It requires Python 3.11+ and runs from this checkout.
 
 ## Optional radio queries
 
-The daemon can [query the radio and read the TM8200 display](docs/interrogation.md)
-on explicit request. Existing installations stay passive until enabled
-per radio. Test the model query before attempting a display refresh.
+Run `python -m taitd.ctl radio3 watch` to follow channel and receiver
+reports from the installed daemon. This works with queries disabled.
+The [optional CCDI queries](docs/interrogation.md) require per-radio
+opt-in. The TM8200 display query is experimental. One unit running
+CCDI 03.06 rejected the documented request.
 
 ## Permanent installation
 

@@ -5,6 +5,29 @@ startup, reconnect, SSE subscriptions or GET requests. Each accepted POST
 sends one fixed CCDI command. No background probes, automatic retries,
 programmable keys, PTT or arbitrary command interface are provided.
 
+## Follow channel and receiver activity
+
+Run this directly from the checkout against a running daemon. No service
+restart or query permission is needed.
+
+```bash
+cd ~/tait
+.venv/bin/python -m taitd.ctl radio3 watch
+```
+
+The initial snapshot and subsequent events update one terminal line.
+Piping the output gives one line per event. Add `--json` for full events.
+Press Ctrl+C to exit. If the daemon itself restarts, run the command again.
+
+```text
+radio3 | serial | connected | scanning | zone 2 | group 0 | RX idle
+radio3 | serial | connected | captured | zone 2 | channel 354 | RX busy
+```
+
+These are the last reported values. Channel and carrier change independently.
+A busy receiver with no channel report stays on `channel unknown`.
+Menu text, icons and other LCD details require a successful display query.
+
 ## First trial on Starbase
 
 Use radio3, the TM8200. Confirm the selected port is in **CCDI command
@@ -76,6 +99,7 @@ It is not a credential.
 | CLI operation | Method and path under /api/v1 | Result |
 |---|---|---|
 | capabilities | GET /queries | Policy, connection, queue depth and observations |
+| watch | GET /events?types=channel.*,radio.*,receiver.* | Passive snapshot and updates |
 | model | POST /query/model | Type, model family, tier and CCDI protocol version |
 | versions | POST /query/versions | Software version and numbered component records |
 | serial | POST /query/serial | Serial number as a string |
@@ -95,6 +119,15 @@ numbers, screen contents and capture files as private.
 
 ### Interpretation and diagnostics
 
+- A TM8200 running CCDI 03.06 answered the model and version requests but
+  returned `e03003A5` to `q0270C6`. This is transaction error 03 (parameter),
+  distinct from 01 (unsupported) and 02 (checksum). The daemon reports HTTP
+  502 and leaves display support unknown. Tait gives this exact request on
+  page 47 and requires software handshaking (XON/XOFF) off on the radio's
+  CCDI port on page 49. Check the radio programming before another trial.
+  The error alone does not identify the cause. Compare a manually selected
+  channel with scanning using `channel --trace` and `display --trace` in
+  each state. The daemon never retries with guessed parameters.
 - The capabilities endpoint does not probe hardware. Successful queries
   confirm support in this session. Type 0 error 01 is recorded as
   unsupported. Timeouts do not establish licensing or hardware support.

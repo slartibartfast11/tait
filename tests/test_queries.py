@@ -3,7 +3,7 @@ import unittest
 from dataclasses import replace
 
 from taitd.ccdi import encode_frame, ProgressReader
-from taitd.ctl import screen
+from taitd.ctl import screen, status_line
 from taitd.monitor import Monitor
 from taitd.queries import QUERIES, QueryError
 from taitd.reader import Radio
@@ -37,6 +37,21 @@ class ProtocolTests(unittest.TestCase):
         reader = ProgressReader()
         raw = encode_frame("d", "1000000001VHF .p0205C9") + b".p0206C8\r"
         self.assertEqual(list(reader.feed(raw)), ["06"])
+
+    def test_watch_state(self):
+        monitor = Monitor("radio3", RADIO)
+        monitor.transition("connected")
+        self.assertIn("channel unknown | RX unknown", status_line(monitor.snapshot()))
+        monitor.feed(encode_frame("p", "211020000"))
+        self.assertIn("scanning | zone 2 | group 0 | RX unknown", status_line(monitor.snapshot()))
+        monitor.transition("disconnected")
+        self.assertEqual(status_line(monitor.snapshot()), "radio3 | serial | disconnected")
+
+    def test_watch_carrier_only(self):
+        monitor = Monitor("radio4", replace(RADIO, model="TM8100"))
+        monitor.transition("connected")
+        monitor.feed(b".p0205C9\r")
+        self.assertIn("channel unknown | RX busy", status_line(monitor.snapshot()))
 
 
 class QueryTests(unittest.IsolatedAsyncioTestCase):
@@ -135,6 +150,20 @@ class QueryTests(unittest.IsolatedAsyncioTestCase):
             await task
         self.assertEqual(err.exception.trace[-1], {"rx": "e03001A7"})
         self.assertEqual(self.q.info()["queries"]["display"], "unsupported")
+
+    async def test_tm8200_display_parameter_rejection(self):
+        task = await self.begin("model")
+        self.monitor.feed(b".m0842103.069D\r.")
+        self.assertEqual((await task)["ccdi_version"], "03.06")
+        task = await self.begin("display")
+        self.monitor.feed(b".e03003A5\r.")
+        with self.assertRaisesRegex(QueryError, "CCDI 003: parameter error") as err:
+            await task
+        self.assertEqual(err.exception.status, 502)
+        self.assertEqual(err.exception.trace, [{"tx": "q0270C6\r"}, {"rx": "e03003A5"}])
+        self.assertEqual(self.q.info()["queries"]["display"], "unknown")
+        self.assertIsNone(self.q.display)
+        self.assertTrue(self.port.writes.empty())
 
     async def test_timeout_does_not_lose_progress(self):
         self.q.timeout = 0.05
