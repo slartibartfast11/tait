@@ -1,25 +1,9 @@
 #!/usr/bin/php
 <?php
-// pos.php
-//
-// Decode Tait TM8000-series SDM GPS position and ANI-only bursts from a byte-faithful
-// timestamped serial log, and (when available) associate bursts with the most recent
-// channel/scan state observed in the same stream.
-//
-// Enhancements:
-// - GPS bursts shorter than the full 17-byte payload are decoded as far as possible
-//   and tagged "(partial)".
-// - Full 17-byte GPS bursts are decoded once (no duplicate "partial" + full lines).
-// - ANI-only bursts (0x82..0x8F) of 3 or 4 bytes are decoded; other short bursts are shown
-//   as RAW with channel annotation.
-//
-// Usage:
-//   php pos.php /tmp/radio2.log
-//   cat /tmp/radio2.log | php pos.php
-//
-// Notes:
-// - ASCII-only source and output.
-// - GPS decode matches the user's original nibble/bitstrip method, with partial handling.
+// Decode TM8000 GPS and ANI bursts from timestamped serial records.
+// Each burst uses the latest channel or scan marker in the input.
+// GPS payloads shorter than 17 bytes expose only complete fields.
+// Usage: php pos.php [FILE|-] (default: stdin)
 
 date_default_timezone_set("Australia/Perth");
 

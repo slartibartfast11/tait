@@ -6,11 +6,6 @@
   Decode Tait TM8100/TM8200 CCDI PROGRESS "User Initiated Channel Change" frames (PTYPE=21)
   from stdin and output a one-line status suitable for metadata systems.
 
-  This version is tuned to your observed real-world behaviour:
-    - PARA1 == 1 is treated as "(scanning)"
-    - PARA1 == 9 is treated as "(invalid)"
-    - Other PARA1 values are treated as a usable channel selection (display the channel number)
-
   Input:  lines from a serial log (timestamps/noise are fine). The script searches each line
           for CCDI progress frames that begin with ".p" or "p".
 
@@ -83,10 +78,7 @@ function find_progress_frames_in_line($line)
 
 function map_state_from_para1($para1)
 {
-    // Empirical mapping based on your radios/logs:
-    //   1 => scanning
-    //   9 => invalid
-    //   everything else => treat as a displayable channel selection
+    // The label collapses all numbered channel modes into a single state.
     if ($para1 === 1) {
         return 'scanning';
     }
@@ -157,9 +149,7 @@ function parse_progress_21_frame($frame)
         return array('ok' => true, 'state' => $state, 'channel' => $chan, 'zone' => null, 'para1' => $para1, 'size' => $size_hex);
     }
 
-    // TM8100 short "size=04" scanning marker observed: p04211068
-    // This decodes as: SIZE=04, PTYPE=21, then two digits "10".
-    // Empirically, this corresponds to scanning state, not "Channel 10".
+    // The short PTYPE 21 payload carries a mode digit and no channel number.
     if ($size_hex === "04" && preg_match('/^([0-9]{2})$/', $after_ptype, $m)) {
         $pair = $m[1];
         $para1 = intval($pair[0], 10);  // first digit

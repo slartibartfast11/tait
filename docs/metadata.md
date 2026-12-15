@@ -48,7 +48,7 @@ on port 8213 first. The new unit does not append to `/tmp/radio3.log`.
 The original log is preserved. The unit writes daily binary files under
 /var/log/tait-radio3. For permanent use follow the [deployment guide](deployment.md).
 
-### Install from the PR checkout
+### Install the service templates
 
 Run `bash scripts/install-systemd` from the checkout to install the
 templates without starting them. Review /etc/tait/radios.toml, especially
@@ -145,3 +145,37 @@ sudo /usr/bin/python /usr/local/grabserial/grabserial3.py -d "$dev" -b 19200 \
 
 This foreground pipeline lasts until Ctrl-C. Stop it before the next normal
 legacy startup. No keys or changes to the uploader are required.
+
+## Compare labels with the PHP decoder
+
+Copy each active log once so both decoders see identical input. Run from
+the repository root on the capture host. Keep captures local because they
+can contain identifiers and positions.
+
+```sh
+(
+    set -eu
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    for id in radio2 radio3; do
+        case "$id" in
+            radio2) name="VHF Mid" ;;
+            radio3) name="VHF Hi" ;;
+        esac
+        cp "/tmp/$id.log" "$work/input"
+        php cddi_channel.php "$name" --debug < "$work/input" > "$work/debug"
+        sed 's/^DEBUG: //' "$work/debug" > "$work/legacy"
+        python3 -m taitd "$id" --config config/radios.example.toml \
+            --replay "$work/input" --metadata > "$work/new"
+        echo "$id label counts"
+        wc -l "$work/legacy" "$work/new"
+        test -s "$work/legacy"
+        diff -u "$work/legacy" "$work/new"
+    done
+)
+```
+
+For frames supported by both decoders, expect matching counts and no diff.
+Single-digit TM8100 selections can produce additional Python labels. The check stops at the first
+mismatch. Review malformed frames, model settings and short TM8100 reports
+before changing any running service. Replay never opens a serial device.

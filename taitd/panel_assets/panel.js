@@ -1,6 +1,5 @@
 "use strict";
-// Keep all local requests relative to the document directory so the panel
-// works at / or under a reverse-proxy prefix ending in a slash.
+// Relative URLs preserve the reverse proxy path prefix.
 const el = id => document.getElementById(id);
 const radios = new Map(), tabs = new Map(), pending = new Set();
 const modes = {selected:"Selected", captured:"Captured", scanning:"Scanning",
@@ -51,7 +50,7 @@ function drawTabs() {
     el("connection").classList.toggle("live", count > 0);
 }
 
-// Seven-segment figures represent the daemon's observed number, never an LCD query.
+// The digits show the channel or group from the latest radio report.
 const segments = [
     "M6 1H42L37 6H11Z", "M43 2L38 7V34L43 39Z", "M43 41L38 46V73L43 78Z",
     "M6 79H42L37 74H11Z", "M5 41L10 46V73L5 78Z", "M5 2L10 7V34L5 39Z",
@@ -101,8 +100,7 @@ function reportRows(r) {
         const stamp = row.insertCell();
         stamp.textContent = clock.format(when);
         stamp.title = day.format(when) + " AWST";
-        // Use the channel snapshot attached to this report, not the current
-        // radio state. A scan group is not an identified RX channel.
+        // The event snapshot preserves the channel at reception.
         const channel = item.channel;
         const channelCell = row.insertCell();
         const identified = channel?.channel != null &&
@@ -192,7 +190,7 @@ function draw() {
     const receiver = r.capabilities.receiver_activity === "enabled" || r.busy != null;
     el("model").textContent = r.model;
     el("faceplate").dataset.model = r.model;
-    // Lamps represent reported live state, not a command request or a replay.
+    // Only live reports drive the indicator lamps.
     const live = connected(r) && !replay(r);
     const scanLit = live && (c?.mode === "scanning" || c?.mode === "captured");
     const rxLit = live && r.busy === true;

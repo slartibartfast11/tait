@@ -8,7 +8,7 @@ ConditionPathExists=/usr/local/grabserial/update-vps.php
 Type=simple
 User=tait-metadata
 WorkingDirectory=/usr/local/grabserial
-# The legacy launcher created all four labels, even on radios without metadata.
+# The uploader expects a label file for every feed, including empty labels.
 # Exclusive creation leaves populated labels alone during a restart.
 ExecStartPre=/bin/sh -ec 'set -C; for f in 6AR "VHF Mid" "VHF Hi" UHF; do test -e "/run/shm/$$f.log" || : > "/run/shm/$$f.log"; done'
 ExecStart=/usr/bin/php /usr/local/grabserial/update-vps.php

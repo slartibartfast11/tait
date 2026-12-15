@@ -1,4 +1,4 @@
-"""Loopback web control head. Only the existing daemons touch serial ports."""
+"""Serve the radio console and relay commands to local radio daemons."""
 
 import argparse
 import asyncio
@@ -372,7 +372,7 @@ class Station:
                         _, policy = request_json(self.radio.port, "queries")
                         if policy["radio"] != self.key:
                             raise ValueError("Wrong radio policy")
-                        # Subscribe first. Later events are buffered in the socket.
+                        # The open stream buffers events while history loads.
                         def recent(filters, limit=HISTORY):
                             _, events = request_json(self.radio.port,
                                 f"events/recent?types={filters}&limit={limit}")
@@ -393,7 +393,7 @@ class Station:
                     query = (live and self.radio.allow_queries and policy["enabled"]
                              and policy["queries"]["channel"] not in ("unsupported", "unavailable"))
                     control = query and self.radio.allow_control and policy.get("control", False)
-                    # Publish immutable snapshots. Receiver chatter never displaces channel history.
+                    # Receiver updates share unchanged history with the preceding snapshot.
                     self.state = dict(self.info, phase=item["phase"], source=item["source"],
                         connected=live, session=session, channel=item["channel"], busy=item["busy"],
                         query=query, control=control, scan=policy.get("scan_target") if control else None,

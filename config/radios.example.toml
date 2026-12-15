@@ -20,7 +20,7 @@ allow_control = false
 retention_days = 14
 capture_timezone = "Australia/Perth"
 port = 8212
-# Example only. Confirm the programmed scan entry on this radio.
+# Example TM8100 scan selector from the programmed channel list.
 # scan_target = { selector = 0 }
 capabilities = { receiver_activity = "enabled", channel_reporting = "enabled", display = "unsupported" }
 
@@ -34,7 +34,7 @@ allow_control = false
 retention_days = 14
 capture_timezone = "Australia/Perth"
 port = 8213
-# Verified on this TM8200 only. Check your own selector and readback before enabling.
+# Example TM8200 selector and expected scan group in the programmed zone.
 # scan_target = { zone = 2, selector = 1, group = 1 }
 capabilities = { receiver_activity = "enabled", channel_reporting = "enabled" }
 

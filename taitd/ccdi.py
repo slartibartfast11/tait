@@ -112,8 +112,8 @@ def decode_channel(model: Model, data: str) -> Channel | None:
     if model == "TM8200" and len(data) == 9:
         zone, number = int(data[3:5]), int(data[5:])
     elif model == "TM8100" and len(data) in (4, 5):
-        # TM8110 P04 210n reports a one-digit selection. Keep the short
-        # scan marker separate and avoid inferring captures from it.
+        # TM8110 P04 210n identifies a single-digit channel. The short
+        # scan marker carries no captured channel number.
         if len(data) == 4:
             if mode == "scanning":
                 return Channel("scanning")
