@@ -32,6 +32,8 @@ allow_control = false
 retention_days = 14
 capture_timezone = "Australia/Perth"
 port = 8213
+# Verified on this TM8200 only. Check your own selector and readback before enabling.
+# scan_target = { zone = 2, selector = 1, group = 1 }
 capabilities = { receiver_activity = "enabled", channel_reporting = "enabled" }
 
 [radio4]

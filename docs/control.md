@@ -65,7 +65,39 @@ the radio.
 The live TM8200 trial started in zone 2, scan group 1 (`p0921102000170`).
 Sending `g0602065303` produced `p0921002065364` immediately and the same
 report after a fresh `f03052A0` query. This confirms that `select 653 --zone 2`
-can leave scanning and park on channel 653. The reverse mapping is unverified.
+can leave scanning and park on channel 653.
+
+The reverse trial on radio3 used selector 1 in zone 2 (`g0602000110`).
+The immediate report indicated group 0 (`p0921102000071`). Both the
+verification query and a separate channel query reported group 1
+(`p0921102000170`). The same pattern occurred when starting in group 1.
+The reason for that difference is unknown. Preserve both reports and
+use the queried group for the configured target.
+
+For this radio3 configuration, add this line in the existing `[radio3]`
+section of `/etc/tait/radios.toml`. Leave both permissions enabled.
+
+```toml
+scan_target = { zone = 2, selector = 1, group = 1 }
+```
+
+Restart only the affected instance. When connected, verify the mapping
+with a round trip. The first select will interrupt scanning.
+
+```bash
+cd /opt/tait
+sudo systemctl restart tait@radio3
+.venv/bin/python -m taitd.ctl radio3 capabilities
+.venv/bin/python -m taitd.ctl radio3 select 653 --zone 2 --trace
+.venv/bin/python -m taitd.ctl radio3 resume --trace
+.venv/bin/python -m taitd.ctl radio3 channel --trace
+```
+
+Expect `resume` to report `observed_target` with mode `scanning`, zone 2
+and group 1. If already scanning that group, `resume` queries the radio
+and skips the retune (`change_sent: false`).
+
+### Other programming configurations
 
 On a TM8200, select the normal scan entry manually and query `channel --trace`
 while scanning between calls. Record the reported zone and group. A
@@ -83,15 +115,8 @@ the desired scan group will fail that check. Conversely, a successful
 `select` with mode `selected` means the radio parked on a channel. If the
 mode is `captured`, wait for scanning to resume before checking the group.
 
-An optional `scan_target` mapping enables an experimental `resume` operation
-for one configured TM8200 group. For example, **only if** selector 42
-starts group 7 in zone 2 on a test radio, the setting inside its section is
-
-```toml
-scan_target = { zone = 2, selector = 42, group = 7 }
-```
-
-Restart the instance after configuration changes. The selector is sent
+Configure one `scan_target` per TM8200 using the verified selector and
+queried group. Restart the instance after changes. The selector is sent
 as a conventional channel number. A wrong mapping could leave the radio on
 another channel. `resume` requires an observed scanning report with the
 configured zone and group. A selected channel with the same number or

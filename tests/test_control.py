@@ -14,6 +14,7 @@ RADIO = Radio("VHF Hi", "TM8200", "/unused", allow_queries=True, allow_control=T
 READ = b"f03052A0\r"
 PARKED = b".p0921002065364\r."
 SCAN = b".p0921102000170\r."
+SCAN_ZERO = b".p0921102000071\r."
 CAPTURE = b".p0921202023863\r."
 
 
@@ -152,10 +153,10 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
                          ["channel.scanning", "channel.selected"])
 
     async def test_select_does_not_confuse_scan_group_with_channel(self):
-        # Hypothetical reverse direction. The selector mapping needs a hardware test.
+        # The live TM8200 reported group 0 immediately, then group 1 on readback.
         task = self.start(channel=1, zone=2)
         await self.expect(READ, PARKED)
-        await self.expect(b"g0602000110\r", SCAN)
+        await self.expect(b"g0602000110\r", SCAN_ZERO)
         await self.expect(READ, SCAN)
         with self.assertRaises(QueryError) as err:
             await task
@@ -164,6 +165,31 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(err.exception.trace[-1], {"rx": "p0921102000170"})
         self.assertEqual(self.m.state.channel.mode, "scanning")
         self.assertEqual(self.m.state.channel.group, 1)
+        self.assertTrue(self.port.writes.empty())
+
+    async def test_resume_uses_tm8200_readback_after_group_zero_report(self):
+        self.setup_radio(replace(RADIO, scan_target={"zone": 2, "selector": 1, "group": 1}))
+        task = self.start("resume")
+        await self.expect(READ, PARKED)
+        await self.expect(b"g0602000110\r", SCAN_ZERO)
+        self.assertEqual(self.m.state.channel.group, 0)
+        await self.expect(READ, SCAN)
+        result = await task
+        self.assertTrue(result["change_sent"])
+        self.assertEqual(result["match"], "observed_target")
+        self.assertEqual(result["channel"], {"mode": "scanning", "zone": 2,
+                                             "channel": None, "group": 1})
+        self.assertEqual(result["trace"], [
+            {"tx": "f03052A0\r"}, {"rx": "p0921002065364"},
+            {"tx": "g0602000110\r"}, {"rx": "p0921102000071"},
+            {"tx": "f03052A0\r"}, {"rx": "p0921102000170"},
+        ])
+
+    async def test_resume_already_scanning_avoids_second_retune(self):
+        self.setup_radio(replace(RADIO, scan_target={"zone": 2, "selector": 1, "group": 1}))
+        task = self.start("resume")
+        await self.expect(READ, SCAN)
+        self.assertFalse((await task)["change_sent"])
         self.assertTrue(self.port.writes.empty())
 
     async def test_hold(self):
