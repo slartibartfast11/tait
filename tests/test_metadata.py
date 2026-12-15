@@ -109,8 +109,7 @@ class EndToEndTests(unittest.TestCase):
         self.fail(f"Timeout waiting for {description}: expected {expected!r}, last observed {last!r}")
 
     def wait_for_api(self, proc, port, endpoint, key, expected):
-        # Use direct loopback just like the metadata client. A proxy must
-        # never handle requests to the private test server.
+        # Bypass environment proxies for the local test server.
         deadline = time.monotonic() + 10
         last = None
         while time.monotonic() < deadline:

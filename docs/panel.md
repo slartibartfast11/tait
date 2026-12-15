@@ -13,8 +13,8 @@ state. The entry fields on the right hold a proposed change.
 ## Try it on a running installation
 
 Use the Python environment and TOML file from the [daemon setup](deployment.md).
-The daemons need the query and control API from PRs 5 and 6. The panel uses
-the existing dependencies. For a foreground trial from this checkout run
+Use the same checkout for the panel and the radio daemons. Start the panel
+in the foreground with the following commands.
 
 ```bash
 cd ~/tait
@@ -175,7 +175,7 @@ open intervals checkpointed every 30 seconds; a crash can lose the
 uncheckpointed tail. An initial empty archive can seed from the daemon
 buffer, but later reconnects do not backfill an existing archive, avoiding
 double counting. Time without observations during panel outages is not
-assumed idle. No historical December logs are automatically imported.
+assumed idle. The archive does not import serial capture files.
 
 ## Run under systemd
 

@@ -1,4 +1,4 @@
-"""Raw TM8000 GPS and ANI bursts, ported from pos.php."""
+"""Decode TM8000 GPS and ANI bursts into position and unit reports."""
 
 import re
 

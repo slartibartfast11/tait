@@ -38,7 +38,7 @@ specifies that software handshaking must be off for display queries. The
 existing progress reports are good evidence for the receive path. They
 cannot establish whether the computer-to-radio data line is connected.
 
-After checking out this branch, run the tests and update the installed
+From the checkout, run the tests and update the installed
 modules. No additional dependencies or changes to the uploader are needed.
 
 ```bash
@@ -79,8 +79,8 @@ cd /opt/tait
 ```
 
 The CLI groups LCD text by Y coordinate, sorting each row by X. Icons
-appear as hexadecimal IDs. JSON preserves the coordinates, font and ID
-for a future graphical display. Only a complete successful LCD reply
+appear as hexadecimal IDs. JSON includes the coordinates, font and icon ID.
+Only a complete successful LCD reply
 replaces the cache. The previous successful result carries its own
 `read_at` timestamp. USB disconnect clears the cache and observations.
 An empty successful response is possible. The display query reports
@@ -164,11 +164,11 @@ The panel installer only copies the web interface. On an existing installation
 with the control API, deploy the decoder separately from the tested checkout.
 
 ```bash
-sudo install -m 0644 taitd/ccdi.py taitd/queries.py /opt/tait/taitd/
+sudo install -m 0644 taitd/*.py /opt/tait/taitd/
 sudo systemctl restart tait@radio4
 ```
 
-Restart other radios individually when ready to use the new decoder.
+Restart other radios individually when ready to load the updated modules.
 Restart a running panel after editing its TOML permissions.
 Before trying a retune, manually select two different programmed channels
 and run `python -m taitd.ctl radio4 channel --trace` for each. Verify the

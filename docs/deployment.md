@@ -94,7 +94,7 @@ have a null channel and no capture file yet. No radio commands are sent.
 Repeat the handover with the corresponding instance name for other radios.
 Radio1 carries position reports. If a downstream job needs timestamped
 /tmp/radio1.log records, leave that reader on the legacy path until that
-job supports binary input. Radio4 can report only receiver activity.
+job supports binary input. Radio4 can report receiver activity without a channel number.
 
 ## 4. Optional standalone uploader when retiring cron
 

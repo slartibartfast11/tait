@@ -9,7 +9,7 @@ It does not prove who sent it. Keep the API private.
 
 Start with the [query checks](interrogation.md). Confirm the radio reports
 the expected channel. The display query is independent. Leave the other
-radios unchanged. From this branch on the deployment host run
+radios unchanged. Run the following from the deployment checkout.
 
 ```bash
 cd ~/tait

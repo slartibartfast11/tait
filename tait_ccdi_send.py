@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# 7-bit clean ASCII only.
+# Send one ASCII command directly to a serial port and optionally print replies.
 
 import argparse
 import sys
@@ -34,12 +34,11 @@ def send_ascii_command(ser, command, eol):
 
 
 def read_lines_forever(ser):
-    # Reads and prints whatever comes back. CCDI prompt/output often arrives as line-ish chunks.
+    # A read timeout can return a partial line, including a bare CCDI prompt.
     while True:
         line = ser.readline()
         if not line:
             continue
-        # Preserve raw-ish ASCII; replace undecodable bytes conservatively.
         try:
             text = line.decode("ascii", errors="replace").rstrip("\r\n")
         except Exception:
@@ -65,12 +64,11 @@ def main():
     elif args.eol == "\\r\\n":
         eol = "\r\n"
     else:
-        # Allow literal strings too.
         eol = args.eol
 
     ser = open_serial(args.port, args.baud, args.timeout)
     try:
-        # A short settle can help if the USB-serial adapter toggles DTR/RTS and the radio reacts.
+        # Allow DTR/RTS to settle after opening the adapter.
         time.sleep(0.1)
         send_ascii_command(ser, args.command, eol)
         if args.no_read:

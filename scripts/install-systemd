@@ -7,7 +7,7 @@ if (( EUID == 0 )); then
     exit 1
 fi
 
-# Keep the user's pip cache and proxy settings out of the root environment.
+# Download wheels as the checkout owner before installing as root.
 wheels=$(mktemp -d)
 trap 'rm -rf "$wheels"' EXIT
 .venv/bin/python -m pip download --only-binary=:all: --dest "$wheels" -r requirements.txt

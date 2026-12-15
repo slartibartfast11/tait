@@ -1,14 +1,5 @@
 #!/usr/bin/env python3
-# This file is 7-bit clean ASCII only.
-#
-# grabserial3.py
-#
-# Byte-faithful serial logger with optional tee to stdout.
-#
-# Typical use for Tait CCDI + SDM/FFSK:
-#   - Write a timestamped log file for later analysis
-#   - Simultaneously stream the same records to stdout for a downstream decoder
-#
+# Log serial records with optional timestamps and a copy on stdout.
 # Example:
 #   python grabserial3.py -d /dev/ttyUSB0 -b 19200 -T --split lf --crtonewline --tee-stdout -o /tmp/radio2.log | php cddi_channel.php "VHF Mid"
 
