@@ -3,21 +3,29 @@ name = "6AR"
 model = "TM8100"
 device = "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4100"
 baud = 19200
+port = 8211
+capabilities = { position = "enabled", display = "unsupported" }
 
 [radio2]
 name = "VHF Mid"
 model = "TM8100"
 device = "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4101"
 baud = 19200
+port = 8212
+capabilities = { receiver_activity = "enabled", channel_reporting = "enabled", display = "unsupported" }
 
 [radio3]
 name = "VHF Hi"
 model = "TM8200"
 device = "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4102"
 baud = 19200
+port = 8213
+capabilities = { receiver_activity = "enabled", channel_reporting = "enabled" }
 
 [radio4]
 name = "UHF"
 model = "TM8100"
 device = "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4103"
 baud = 19200
+port = 8214
+capabilities = { receiver_activity = "enabled", display = "unsupported" }

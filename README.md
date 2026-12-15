@@ -4,6 +4,22 @@ The existing feed uses `taitgrab`, `grabserial3.py` and `cddi_channel.php`.
 The experimental `taitd` reader runs separately. Start with offline replay.
 It requires Python 3.11+ and runs from this checkout.
 
+## Read-only HTTP service
+
+See [HTTP API and systemd setup](docs/service.md) for offline API replay,
+per-radio configuration and live bench operation. The service requires
+the dependencies below. The standalone replay CLI still uses only Python.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m unittest discover -s tests -v
+.venv/bin/python -m taitd.server radio3 --config config/radios.example.toml --replay tests/fixtures/high.txt
+```
+
+In another terminal, run
+`curl -sS 'http://127.0.0.1:8213/api/v1/events/recent?types=channel.*' | jq`.
+
 ## Check against a running feed without touching its serial ports
 
 Copy each active log once so both decoders see identical input. Run from
@@ -48,7 +64,7 @@ ordering are hypothetical. A live TM8100 capture is an optional follow-up.
 python3 -m taitd radio3 --config config/radios.example.toml --replay tests/fixtures/high.txt
 python3 -m taitd radio2 --config config/radios.example.toml --replay tests/fixtures/mid.txt --metadata
 python3 -m taitd radio2 --config config/radios.example.toml --replay tests/fixtures/mid-scan.txt
-python3 -m unittest discover -s tests -v
+python3 -m unittest discover -s tests -p test_reader.py -v
 ```
 
 The synthetic `uhf.txt` fixture models radio4 reporting only carrier activity.
@@ -69,8 +85,7 @@ The decoder checks ASCII progress length and checksum, accepts PTYPE 21
 for the configured model and 05/06 for carrier state, and discards records
 over 4096 bytes until CR or LF. It ignores unknown modes and ambiguous
 short TM8100 channel numbers. For a short scan marker the group is unknown.
-Other binary traffic is opaque. There is no SDM decoder, API or command
-sender in this milestone.
+Other binary traffic is opaque. SDM decoding and radio commands are planned separately.
 
 ## Live bench test on Linux
 
