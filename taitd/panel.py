@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import http.client
 import json
+import math
 import os
 import sqlite3
 import re
@@ -180,10 +181,58 @@ class ActivityArchive:
                 busy INTEGER NOT NULL, zone INTEGER, channel INTEGER
             );
             CREATE INDEX IF NOT EXISTS interval_end ON intervals(end);
+            CREATE TABLE IF NOT EXISTS receptions (
+                event_id TEXT PRIMARY KEY, start REAL NOT NULL, end REAL NOT NULL,
+                zone INTEGER, channel INTEGER, initial_dbm INTEGER NOT NULL,
+                min_dbm INTEGER NOT NULL, peak_dbm INTEGER NOT NULL,
+                sum_dbm INTEGER NOT NULL, samples INTEGER NOT NULL,
+                complete INTEGER NOT NULL, reason TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS reception_end ON receptions(end);
         """)
         self.receiver = ReceiverState()
         self.cursor = None
         self.row = None
+
+    def record_reception(self, item):
+        """Archive an RF summary independently of observed airtime intervals."""
+        if item.get("event") != "receiver.reception" or item.get("source") != "serial":
+            return
+        try:
+            r = item["reception"]
+            identity = item["id"]
+            start = datetime.fromisoformat(r["start"]).timestamp()
+            end = datetime.fromisoformat(r["end"]).timestamp()
+            channel, zone = r["channel"]["channel"], r["channel"]["zone"]
+            initial, minimum, peak, total, count = (r[k] for k in
+                ("initial_dbm", "min_dbm", "peak_dbm", "sum_dbm", "samples"))
+            if (not isinstance(identity, str) or not identity or len(identity) > 128
+                    or not math.isfinite(start) or not math.isfinite(end) or end < start
+                    or any(v is not None and (type(v) is not int or not 0 <= v <= 65535)
+                           for v in (channel, zone))
+                    or any(type(v) is not int for v in (initial, minimum, peak, total, count))
+                    or not 1 <= count <= 100000000
+                    or not -130 <= minimum <= initial <= peak <= 125
+                    or not minimum * count <= total <= peak * count
+                    or type(r["complete"]) is not bool
+                    or r["reason"] not in ("idle", "channel_change", "tx", "link_lost")):
+                return
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return
+        with self.db:
+            self.db.execute("""INSERT OR IGNORE INTO receptions
+                (event_id,start,end,zone,channel,initial_dbm,min_dbm,peak_dbm,sum_dbm,samples,complete,reason)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (identity,start,end,zone,channel,initial,minimum,peak,total,count,int(r["complete"]),r["reason"]))
+
+    def recent_receptions(self, start, end):
+        # Whole-burst summaries, not clipped samples. Include bursts ending in the window.
+        return [{"start":a,"end":b,"zone":z,"channel":ch,"initial_dbm":i,
+                 "min_dbm":lo,"peak_dbm":hi,"average_dbm":total/n,"samples":n,
+                 "complete":bool(complete),"reason":reason}
+                for a,b,z,ch,i,lo,hi,total,n,complete,reason in self.db.execute(
+                    """SELECT start,end,zone,channel,initial_dbm,min_dbm,peak_dbm,sum_dbm,samples,complete,reason
+                       FROM receptions WHERE end>=? AND end<=? ORDER BY end DESC LIMIT 100""", (start,end))]
 
     def advance(self, stamp):
         if self.cursor is None:
@@ -272,6 +321,19 @@ class ActivityArchive:
                 if tail and (self.row is None or not row["segments"]):
                     row["segments"] += 1
                 row["last_rx"] = end
+        for zone, channel, total, count, peak, minimum in self.db.execute(
+            """SELECT zone,channel,SUM(sum_dbm),SUM(samples),MAX(peak_dbm),MIN(min_dbm)
+               FROM receptions WHERE complete=1 AND end>=? AND end<=?
+               GROUP BY zone,channel""", (start,end)):
+            row = rows.setdefault((zone,channel), {"zone":zone,"channel":channel,"seconds":0,
+                                                    "segments":0,"last_rx":None})
+            row.update(average_rssi_dbm=total/count, rssi_samples=count,
+                       peak_rssi_dbm=peak, min_rssi_dbm=minimum)
+        for row in rows.values():
+            row.setdefault("average_rssi_dbm", None)
+            row.setdefault("rssi_samples", 0)
+            row.setdefault("peak_rssi_dbm", None)
+            row.setdefault("min_rssi_dbm", None)
         earliest = self.db.execute("SELECT MIN(start) FROM intervals").fetchone()[0]
         if earliest is None:
             earliest = self.cursor
@@ -303,6 +365,8 @@ class ReceiverActivity:
             self.events.extend(self.record(item) for item in history)
             self.events.append(self.record(snapshot))
             self.archive.reset(list(self.events)[:-1], self.events[-1])
+            for item in (*history, snapshot):
+                self.archive.record_reception(item)
 
     def append(self, item):
         with self.lock:
@@ -310,6 +374,7 @@ class ReceiverActivity:
                 return
             self.events.append(self.record(item))
             self.archive.observe(self.events[-1])
+            self.archive.record_reception(item)
             cutoff = self.events[-1][0] - 3600
             while len(self.events) > 1 and self.events[1][0] < cutoff:
                 self.events.popleft()
@@ -347,11 +412,12 @@ class ReceiverActivity:
         start = end - minutes * 60
         with self.lock:
             events = list(self.events)
+            receptions = self.archive.recent_receptions(start, end)
         intervals = activity_intervals(events, start, end)
         known = sum(e["end"] - e["start"] for e in intervals if e["state"] != "unknown")
         busy = sum(e["end"] - e["start"] for e in intervals if e["state"] == "busy")
         return {"start": start, "end": end, "intervals": intervals,
-                "known_seconds": known, "busy_seconds": busy}
+                "known_seconds": known, "busy_seconds": busy, "receptions": receptions}
 
 
 class Station:
@@ -371,7 +437,7 @@ class Station:
         return dict(self.info, phase=phase, connected=False, channel=None, busy=None,
                     history=[], reports=[], query=False, control=False, scan=None, session=None,
                     volume_control=False, volume=None, firmware=None, rssi_dbm=None,
-                    reported_channel=None, flags=None)
+                    reported_channel=None, flags=None, rx_rssi=None)
 
     def run(self):
         while not self.stop.is_set():
@@ -442,7 +508,7 @@ class Station:
                         history=history, reports=reports,
                         volume_control=live and volume_enabled, event_id=item['id'],
                         **{k: item.get(k) if live else None for k in
-                           ('volume', 'firmware', 'rssi_dbm', 'reported_channel', 'flags')})
+                           ('volume', 'firmware', 'rssi_dbm', 'reported_channel', 'flags', 'rx_rssi')})
 
     def command(self, action, body):
         if not self.lock.acquire(blocking=False):
@@ -616,7 +682,7 @@ def create_app(radios, state_dir=None):
                 raise ValueError("Stale or incorrect radio status")
             return {"radio": key, "session": state["session"], "id": item["id"],
                     **{k: item.get(k) for k in ("rssi_dbm", "volume", "firmware", "flags",
-                                               "reported_channel")}}
+                                               "reported_channel", "rx_rssi")}}
         except (OSError, http.client.HTTPException, ValueError, KeyError, AttributeError) as exc:
             raise HTTPException(503, "Simoco diagnostics unavailable") from exc
 

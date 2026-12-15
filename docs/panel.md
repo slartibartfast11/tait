@@ -227,3 +227,19 @@ The Simoco section is panel-only. If another utility enumerates every section
 of the shared radios.toml, use a separate panel config with the four existing
 Tait entries plus the Simoco section and point tait-panel at it. No Tait
 serial service or radio firmware changes are needed.
+
+### Simoco reception RSSI
+
+With the updated SRM9000 daemon, the activity view adds a reception signal
+strength table: initial, mean, minimum, peak and actual sample count. The
+side panel displays the current receive mean while a burst is active.
+The existing per-radio SQLite archive gains a separate receptions table
+automatically; no database reset is needed. Summaries are deduplicated by
+daemon event ID and backfilled from its bounded event history when available.
+Partial observations (e.g. reconnect during RX) are displayed but excluded
+from per-channel aggregate RSSI. The utilisation mean is weighted by sample
+count, not by reception count, and uses complete receptions ending within
+the selected period; it is an arithmetic mean in dBm, not mean RF power.
+Existing airtime data and Tait radios have no invented RSSI values.
+RSSI samples are not stored individually. If the panel is unavailable longer
+than daemon event retention, old summaries cannot be recovered.

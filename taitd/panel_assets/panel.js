@@ -205,6 +205,8 @@ async function refreshDiagnostics() {
 setInterval(refreshDiagnostics, 5000);
 function simocoDetails(r, available) {
     const sim = r.model === "SRM9000";
+    for (const id of ["rssiHistory","utilRssiHead","utilSamplesHead","utilRssiNote"])
+        el(id).hidden = !sim;
     el("tune").hidden = sim;
     el("simocoControls").hidden = !sim;
     el("simocoKeypad").hidden = !sim;
@@ -221,6 +223,8 @@ function simocoDetails(r, available) {
     el("simFirmware").textContent = live ? d.firmware ?? "—" : "—";
     el("simRssi").textContent = live && Number.isFinite(d.rssi_dbm) ? d.rssi_dbm + " dBm" : "—";
     el("simReported").textContent = live ? d.reported_channel ?? "—" : "—";
+    el("simMean").textContent = live && r.busy && Number.isFinite(d.rx_rssi?.average_dbm) ?
+        d.rx_rssi.average_dbm.toFixed(1) + " dBm (" + d.rx_rssi.samples + ")" : "—";
     el("simFresh").textContent = !live ? "Offline" : d === diagnostic ? "Polled status · 5 s" : "Last event telemetry";
     const labels = {carrier:"Carrier",ctcss_open:"CTCSS",selcall_open:"Selcall mute open",
         valid_signal:"Valid signal",scan_vote_multiax:"Group active",stopped:"Stopped",
@@ -296,6 +300,8 @@ function activityChannel(c) {
 function clearActivity(message) {
     el("activityChart").replaceChildren();
     el("activityRows").replaceChildren();
+    el("rssiRows").replaceChildren();
+    el("rssiEmpty").hidden = false;
     el("activityStatus").textContent = message;
     el("activityStats").textContent = "";
     el("activityEmpty").hidden = false;
@@ -335,6 +341,16 @@ function renderActivity(data) {
         const row = rows.insertRow();
         for (const value of [clock.format(new Date(e.start*1000)), clock.format(new Date(e.end*1000)),
             activityChannel(e.channel), (e.end-e.start).toFixed(2) + " s"]) row.insertCell().textContent = value;
+    }
+    const rssis = data.receptions || [];
+    el("rssiRows").replaceChildren();
+    el("rssiEmpty").hidden = rssis.length > 0;
+    for (const r of rssis.slice(0,12)) {
+        const row = el("rssiRows").insertRow();
+        for (const value of [clock.format(new Date(r.start*1000)),
+            activityChannel(r.channel == null ? null : {number:r.channel,zone:r.zone}),
+            r.initial_dbm,r.average_dbm.toFixed(1),r.min_dbm,r.peak_dbm,r.samples,
+            r.complete ? "Complete" : "Partial"]) row.insertCell().textContent = value;
     }
     el("activityEmpty").hidden = bursts.length > 0;
     el("captureNote").hidden = radios.get(active)?.model !== "TM8100" || !bursts.some(e => !e.channel);
@@ -398,6 +414,11 @@ async function refreshUtil() {
                 data.known_seconds ? (100*r.seconds/data.known_seconds).toFixed(2)+"%" : "—",
                 data.busy_seconds ? (100*r.seconds/data.busy_seconds).toFixed(1)+"%" : "—"])
                 row.insertCell().textContent = value;
+            if (radios.get(key)?.model === "SRM9000") {
+                row.insertCell().textContent = Number.isFinite(r.average_rssi_dbm) ?
+                    r.average_rssi_dbm.toFixed(1) + " dBm" : "—";
+                row.insertCell().textContent = r.rssi_samples || "—";
+            }
         }
     } catch {
         if (key === active && generation === activityGeneration) clearUtil("Utilisation unavailable");

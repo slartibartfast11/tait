@@ -72,7 +72,7 @@
       <div class="formhead">Speaker volume</div>
       <div class="volumeRow"><button id="volDown" type="button" disabled aria-label="Decrease volume">−</button><output id="volValue">—</output><button id="volUp" type="button" disabled aria-label="Increase volume">+</button></div>
       <small>0–31 · verified radio readback</small>
-      <dl class="simocoData"><dt>Firmware</dt><dd id="simFirmware">—</dd><dt>RSSI</dt><dd id="simRssi">—</dd><dt>Reported number</dt><dd id="simReported">—</dd></dl>
+      <dl class="simocoData"><dt>Firmware</dt><dd id="simFirmware">—</dd><dt>RSSI</dt><dd id="simRssi">—</dd><dt>Reported number</dt><dd id="simReported">—</dd><dt>RX mean</dt><dd id="simMean">—</dd></dl>
       <div id="simFlags" class="simFlags" aria-label="Receiver flags"></div>
       <small id="simFresh">Waiting for telemetry</small>
     </section>
@@ -88,6 +88,12 @@
     <p class="activityLegend"><span class="legendBusy"></span> Busy <span class="legendIdle"></span> Idle <span class="legendUnknown"></span> Unknown / unavailable · Hover a burst for time and channel</p>
     <div class="reportScroll"><table><thead><tr><th>Start AWST</th><th>End AWST</th><th>Channel</th><th>Duration in window</th></tr></thead><tbody id="activityRows"></tbody></table></div>
     <p id="activityEmpty">No observed carrier in this window</p>
+    <section id="rssiHistory" hidden aria-label="Reception RSSI">
+      <div class="toolbar"><h2>Reception signal strength</h2></div>
+      <div class="reportScroll"><table><thead><tr><th>Start AWST</th><th>Channel</th><th>Initial dBm</th><th>Mean dBm</th><th>Min dBm</th><th>Peak dBm</th><th>Samples</th><th>Observation</th></tr></thead><tbody id="rssiRows"></tbody></table></div>
+      <p class="activityLegend" id="rssiEmpty">No completed RSSI observations in this window</p>
+      <p class="activityLegend">Whole receptions ending in the window; mean of reported dBm samples. Partial observations are marked.</p>
+    </section>
     <p class="activityLegend" id="captureNote" hidden>Some TM8100 scan configurations report carrier without identifying the captured channel. These bursts remain unidentified.</p>
   </details>
   <details class="history receiverHistory" id="utilisation">
@@ -97,7 +103,8 @@
       <span id="utilCoverage"></span>
     </div>
     <p class="activityLegend" id="lastRx">Last RX: no observations yet</p>
-    <div class="reportScroll"><table class="utilTable"><thead><tr><th>Channel</th><th>Last RX AWST (all recorded)</th><th>Segments</th><th>RX time</th><th>Utilisation</th><th>Share of RX</th></tr></thead><tbody id="utilRows"></tbody></table></div>
+    <div class="reportScroll"><table class="utilTable"><thead><tr><th>Channel</th><th>Last RX AWST (all recorded)</th><th>Segments</th><th>RX time</th><th>Utilisation</th><th>Share of RX</th><th id="utilRssiHead" hidden>Mean RSSI</th><th id="utilSamplesHead" hidden>Samples</th></tr></thead><tbody id="utilRows"></tbody></table></div>
+    <p class="activityLegend" id="utilRssiNote" hidden>RSSI: sample-weighted mean of reported dBm from complete receptions ending in the selected period. Older airtime records without samples are excluded from this mean.</p>
     <p class="activityLegend">Observed receiver time only. Unidentified traffic is not assigned to any channel. Segments can split when channel changes. Last RX is the latest observed busy time, even outside the selected period.</p>
   </details>
   <section class="history" id="avl" aria-labelledby="avlTitle" hidden>

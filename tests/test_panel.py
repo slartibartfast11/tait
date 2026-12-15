@@ -105,6 +105,56 @@ class PanelTests(unittest.TestCase):
             self.assertIsNone(result["channels"][1]["channel"])
             b.db.close()
 
+    def test_reception_archive_migration_dedup_and_weighting(self):
+        def event(identity, values, complete=True, channel=155):
+            return {"id":identity,"source":"serial","event":"receiver.reception",
+                    "timestamp":"2026-12-16T00:00:02+00:00","connected":True,
+                    "channel":{"mode":"captured","channel":channel,"zone":None},"busy":True,
+                    "reception":{"start":"2026-12-16T00:00:01+00:00",
+                    "end":"2026-12-16T00:00:02+00:00","channel":{"channel":channel,"zone":None},
+                    "initial_dbm":values[0],"min_dbm":min(values),"peak_dbm":max(values),
+                    "sum_dbm":sum(values),"samples":len(values),"complete":complete,
+                    "reason":"idle" if complete else "link_lost"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rx.sqlite3"
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("CREATE TABLE intervals (id INTEGER PRIMARY KEY,start REAL NOT NULL,end REAL NOT NULL,busy INTEGER NOT NULL,zone INTEGER,channel INTEGER)")
+                db.execute("INSERT INTO intervals VALUES (1,1765843200,1765843201,1,NULL,155)")
+                db.commit()
+            activity = ReceiverActivity(path)
+            first = event("one:1", [-90,-80])
+            second = event("one:2", [-100])
+            partial = event("one:3", [-50], False)
+            for item in (first,second,partial,first):
+                activity.append(item)
+            activity.close()
+            archive = ActivityArchive(path)
+            try:
+                rows = archive.recent_receptions(0, 2000000000)
+                self.assertEqual(len(rows), 3)
+                result = archive.summary(0, 2000000000)
+                row = next(r for r in result["channels"] if r["channel"] == 155)
+                self.assertEqual(row["average_rssi_dbm"], -90)
+                self.assertEqual(row["rssi_samples"], 3)
+                self.assertEqual(row["peak_rssi_dbm"], -80)
+                self.assertEqual(row["seconds"], 1)
+            finally:
+                archive.db.close()
+
+    def test_rssi_backfill_is_independent_of_existing_airtime(self):
+        history = ReceiverActivity()
+        self.addCleanup(history.close)
+        history.archive.db.execute("INSERT INTO intervals(start,end,busy) VALUES (1,2,0)")
+        item = {"id":"one:1","source":"serial","connected":True,"busy":True,
+                "event":"receiver.reception","timestamp":"2026-12-16T00:00:02+00:00",
+                "reception":{"start":"2026-12-16T00:00:01+00:00","end":"2026-12-16T00:00:02+00:00",
+                "channel":{"channel":155,"zone":None},"initial_dbm":-90,"min_dbm":-90,
+                "peak_dbm":-90,"sum_dbm":-90,"samples":1,"complete":True,"reason":"idle"}}
+        snapshot = dict(item, id="one:2",event="radio.snapshot",busy=False)
+        history.reset([item], snapshot)
+        history.reset([item], snapshot)
+        self.assertEqual(len(history.archive.recent_receptions(0,2000000000)),1)
+
     def test_panel_urls_support_reverse_proxy_prefix(self):
         assets = ROOT / "taitd" / "panel_assets"
         html = (assets / "index.html").read_text()
