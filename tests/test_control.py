@@ -144,6 +144,45 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await task)["change_sent"])
         self.assertTrue(self.port.writes.empty())
 
+    async def test_select_zero_uses_configured_scan_and_skips_repeat(self):
+        self.setup_radio(replace(RADIO, model="TM8100", scan_target={"selector": 0}))
+        task = self.start(channel=0)
+        await self.expect(READ, b".p052104331\r.")
+        await self.expect(b"g01008\r", b".p04211068\r.")
+        await self.expect(READ, b".p04211068\r.")
+        result = await task
+        self.assertEqual(result["match"], "observed_scan_mode")
+        self.assertEqual(result["channel"]["mode"], "scanning")
+        task = self.start(channel=0)
+        await self.expect(READ, b".p04211068\r.")
+        self.assertFalse((await task)["change_sent"])
+        self.assertTrue(self.port.writes.empty())
+
+    async def test_zero_without_scan_mapping_is_still_a_channel(self):
+        self.setup_radio(replace(RADIO, model="TM8100"))
+        task = self.start(channel=0)
+        await self.expect(READ, b".p052104331\r.")
+        await self.expect(b"g01008\r", b".")
+        await self.expect(READ, encode_frame("p", "2100"))
+        self.assertEqual((await task)["channel"]["mode"], "selected")
+
+    async def test_selector_is_scoped_to_zone_and_checks_group(self):
+        self.setup_radio(replace(RADIO, scan_target={"zone": 2, "selector": 1, "group": 1}))
+        task = self.start(channel=1, zone=3)
+        await self.expect(READ, PARKED)
+        await self.expect(goto_frame(1, 3), b".")
+        await self.expect(READ, encode_frame("p", "210030001"))
+        self.assertEqual((await task)["channel"]["mode"], "selected")
+        task = self.start(channel=1, zone=2)
+        await self.expect(READ, encode_frame("p", "210030001"))
+        await self.expect(goto_frame(1, 2), b".")
+        await self.expect(READ, SCAN_ZERO)
+        with self.assertRaisesRegex(QueryError, "unverified"):
+            await task
+        task = self.start(channel=1)
+        await self.expect(READ, SCAN)
+        self.assertFalse((await task)["change_sent"])
+
     async def test_tm8100_resume_rejects_selected(self):
         self.setup_radio(replace(RADIO, model="TM8100", scan_target={"selector": 0}))
         task = self.start("resume")

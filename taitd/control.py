@@ -36,6 +36,7 @@ async def control(monitor, action, args, trace=False):
         raise QueryError(403, "Control or channel verification disabled")
     if action not in ("select", "hold", "resume"):
         raise QueryError(404, "Unknown control")
+    scan = radio.scan_target
     if action == "select":
         if set(args) not in ({"channel"}, {"channel", "zone"}):
             raise QueryError(422, "Expected channel and optional zone")
@@ -45,7 +46,6 @@ async def control(monitor, action, args, trace=False):
     elif args:
         raise QueryError(422, "Unexpected control arguments")
     elif action == "resume":
-        scan = radio.scan_target
         if not scan:
             raise QueryError(409, "Configure scan_target before resuming")
         packet = goto_frame(scan["selector"], scan.get("zone"))
@@ -66,21 +66,29 @@ async def control(monitor, action, args, trace=False):
             current = before["channel"]
             if not current or current["mode"] not in ("selected", "scanning", "captured"):
                 raise QueryError(409, "Cannot verify current channel state")
-            if action == "resume":
+            zone = args.get("zone", current["zone"])
+            # An explicit selector in the matching zone is the same radio
+            # entry as Scan. Never infer a mapping from a numeric ID alone.
+            if action == "resume" or (
+                action == "select" and scan is not None
+                and args["channel"] == scan["selector"] and zone == scan.get("zone")
+            ):
                 target = Channel("scanning", scan.get("zone"), group=scan.get("group"))
             elif action == "hold":
                 if current != asdict(capture):
                     raise QueryError(409, "Scan capture changed before hold")
                 target = Channel("selected", capture.zone, capture.channel)
             else:
-                target = Channel("selected", args.get("zone", current["zone"]), args["channel"])
+                target = Channel("selected", zone, args["channel"])
 
             await ready(q, port)
             if monitor.state.channel != Channel(**current):
                 raise QueryError(409, "Radio changed during preflight")
+            mode_only = target.mode == "scanning" and radio.model == "TM8100"
+
             def matches(channel):
                 # Short TM8100 scan reports cannot identify the programmed group.
-                if action == "resume" and radio.model == "TM8100":
+                if mode_only:
                     return channel is not None and channel["mode"] == "scanning"
                 return channel == asdict(target)
 
@@ -95,8 +103,7 @@ async def control(monitor, action, args, trace=False):
                     raise QueryError(409, f"Retune unverified. Expected {asdict(target)}, "
                                           f"observed {observed}. Check current channel.")
             result = {"before": current, "channel": observed, "change_sent": changed,
-                      "match": ("observed_scan_mode" if action == "resume" and radio.model == "TM8100"
-                                else "observed_target")}
+                      "match": "observed_scan_mode" if mode_only else "observed_target"}
             if trace:
                 result["trace"] = history
             return result

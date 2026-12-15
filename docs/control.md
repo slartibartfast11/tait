@@ -74,8 +74,11 @@ on radio2, use
 scan_target = { selector = 0 }
 ```
 
-Selector 0 is a candidate only. The short `p04211068` report indicates
-scanning and does not establish the selector. Keep the front panel
+Selector 0 started scanning on the tested TM8100. Other programming may
+use a different selector. With the setting above, entering 0 in **Select**
+or running `select 0` uses the same verification as **Scan**. Without a
+mapping, 0 remains a normal channel request. The short `p04211068` report
+indicates scanning and does not establish the selector. Keep the front panel
 available to restore scanning. Start on a known fixed channel, then run
 `python -m taitd.ctl radio2 resume --trace`. A verified change requires
 `change_sent: true` and `match: observed_scan_mode`. A selected channel
@@ -135,7 +138,7 @@ scan/vote group IDs separately. A front-panel selector entry does not
 establish that CCDI accepts the same number. The daemon never infers
 a selector from the group, the next channel number or a position on the dial.
 
-To try a candidate number with `select`, be prepared to restore scanning
+To try an unconfigured number with `select`, be prepared to restore scanning
 manually. Check `channel --trace` afterwards even if `select` reports HTTP
 409. The command expects a single selected channel, so a readback showing
 the desired scan group will fail that check. Conversely, a successful
@@ -143,7 +146,9 @@ the desired scan group will fail that check. Conversely, a successful
 mode is `captured`, wait for scanning to resume before checking the group.
 
 Configure one `scan_target` per TM8200 using the verified selector and
-queried group. Restart the instance after changes. The selector is sent
+queried group. Restart the instance after changes. Selecting that number
+in the configured zone uses the same verification as `resume`. If the zone
+is omitted, the daemon uses the current zone for matching. The selector is sent
 as a conventional channel number. A wrong mapping could leave the radio on
 another channel. `resume` requires an observed scanning report with the
 configured zone and group. A selected channel with the same number or
