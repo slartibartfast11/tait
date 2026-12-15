@@ -1,5 +1,5 @@
 [Unit]
-Description=Tait passive radio monitor (%i)
+Description=Tait radio monitor (%i)
 After=local-fs.target
 
 [Service]

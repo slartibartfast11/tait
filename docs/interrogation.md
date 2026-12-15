@@ -1,0 +1,121 @@
+# Read-only radio interrogation
+
+The daemon remains the sole owner of the serial port. It sends nothing on
+startup, reconnect, SSE subscriptions or GET requests. Each accepted POST
+sends one fixed CCDI command. No background probes, automatic retries,
+programmable keys, PTT or arbitrary command interface are provided.
+
+## First trial on Starbase
+
+Use radio3, the TM8200. Confirm the selected port is in **CCDI command
+mode**. A transparent modem can send serial input over the air. Tait also
+specifies that software handshaking must be off for display queries. The
+existing progress reports are good evidence for the receive path. They
+cannot establish whether the computer-to-radio data line is connected.
+
+After checking out this branch, run the tests and update the installed
+modules. No additional dependencies or changes to the uploader are needed.
+
+```bash
+cd ~/tait
+.venv/bin/python -m unittest discover -s tests -v
+sudo install -m 0644 taitd/*.py /opt/tait/taitd/
+sudoedit /etc/tait/radios.toml
+```
+
+In the existing `[radio3]` section add or change this key **once**:
+
+```toml
+allow_queries = true
+```
+
+The default is false. Retain the other fields. To validate the file
+and start the trial:
+
+```bash
+cd /opt/tait
+.venv/bin/python -c 'from pathlib import Path; from taitd.reader import Radio; print(Radio.load(Path("/etc/tait/radios.toml"), "radio3"))'
+sudo systemctl restart tait@radio3
+.venv/bin/python -m taitd.ctl radio3 capabilities
+.venv/bin/python -m taitd.ctl radio3 model --trace
+```
+
+Wait for `connected` and `enabled` before the model query. Only radio3
+restarts. Its metadata client reconnects automatically. A snapshot may be
+empty until a channel report arrives. Confirm the returned model before
+trying the display.
+
+```bash
+cd /opt/tait
+.venv/bin/python -m taitd.ctl radio3 display --trace
+.venv/bin/python -m taitd.ctl radio3 cached-display --json
+.venv/bin/python -m taitd.ctl radio3 versions
+.venv/bin/python -m taitd.ctl radio3 channel
+```
+
+The CLI groups LCD text by Y coordinate, sorting each row by X. Icons
+appear as hexadecimal IDs. JSON preserves the coordinates, font and ID
+for a future graphical display. Only a complete successful LCD reply
+replaces the cache. The previous successful result carries its own
+`read_at` timestamp. USB disconnect clears the cache and observations.
+An empty successful response is possible. The display query reports
+refresh objects, so it cannot guarantee an exact visual replica.
+
+To disable, change the same key to false and restart that instance.
+Replay never writes to a serial device, regardless of configuration.
+
+## HTTP and CLI
+
+The CLI uses loopback directly and defaults to /etc/tait/radios.toml.
+Use `--config` and `--port` for a bench daemon. The API remains local
+and unauthenticated. Every local account can issue enabled queries and
+read cached screen contents. Keep the listener private. The required
+target header guards against a wrong port and simple browser form posts.
+It is not a credential.
+
+| CLI operation | Method and path under /api/v1 | Result |
+|---|---|---|
+| capabilities | GET /queries | Policy, connection, queue depth and observations |
+| model | POST /query/model | Type, model family, tier and CCDI protocol version |
+| versions | POST /query/versions | Software version and numbered component records |
+| serial | POST /query/serial | Serial number as a string |
+| channel | POST /query/channel | First matching channel observation |
+| display | POST /query/display | Refresh the TM8200 screen cache |
+| cached-display | GET /display | Last successful screen refresh or null |
+
+```bash
+curl --noproxy '*' -sS -X POST -H 'X-Tait-Radio: radio3' \
+    'http://127.0.0.1:8213/api/v1/query/model?trace=true' | jq
+```
+
+Tracing returns the attempted request and up to 79 matching reply frames
+without their delimiters. It omits unrelated traffic. The raw capture still
+contains received bytes, including query responses. Treat traces, serial
+numbers, screen contents and capture files as private.
+
+### Interpretation and diagnostics
+
+- The capabilities endpoint does not probe hardware. Successful queries
+  confirm support in this session. Type 0 error 01 is recorded as
+  unsupported. Timeouts do not establish licensing or hardware support.
+  Explicitly disabled or unsupported channel/display capabilities block
+  their corresponding queries. Display queries require a configured TM8200.
+- The same PTYPE 21 packet can arrive spontaneously during a channel query.
+  The result is marked as an observation. It also updates normal monitoring.
+  A short ambiguous TM8100 ID is reported separately without replacing
+  the passive decoder's label.
+- Firmware records 00 through 03 are collected until all arrive or there
+  is a 400 ms pause between records. Check the missing list on older firmware.
+- A maximum of four requests can be active or waiting per radio. Commands
+  are serialised with a four-second response timeout and a half-second
+  pause after errors. There is no wire transaction ID. A very late identical
+  reply could still match a later query. Wait before repeating a timeout.
+  Disconnect cancels the active transaction and invalidates queued requests.
+- HTTP 403 means policy or header mismatch, 409 replay, 422 unsupported
+  command, 429 full queue, 502 radio or framing error, 503 disconnected,
+  and 504 no complete matching reply. A timeout includes received byte
+  count, which can include unsolicited traffic. Check the health rejection
+  counter and the configured radio port before retrying.
+
+Protocol reference: [Tait MMA-00038-02, April 2007](https://manuals.repeater-builder.com/2007/TM8000/TM8000%20CCDI%20Protocol%20Manual/TM8000%20CCDI%20Protocol%20Manual%20MMA-00038-02.pdf),
+sections 1.8–1.10, especially pages 25, 30, 43 and 47–50.

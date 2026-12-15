@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from .ccdi import ProgressReader, RadioState
 from .reader import Radio
+from .queries import Queries
 
 
 def now():
@@ -22,7 +23,8 @@ class Monitor:
         self.source = source
         self.phase = "starting"
         self.state = RadioState(radio.model)
-        self.reader = ProgressReader()
+        self.queries = Queries(radio)
+        self.reader = ProgressReader(self.queries.receive, self.queries.invalid)
         self.started = now()
         self.last_byte = self.last_progress = None
         self.last_receiver = self.last_channel = None
@@ -74,12 +76,14 @@ class Monitor:
         self.phase, self.error = phase, error
         if phase == "disconnected":
             self.state = RadioState(self.radio.model)
-            self.reader = ProgressReader()
+            self.reader = ProgressReader(self.queries.receive, self.queries.invalid)
         self.publish("radio." + phase)
 
     def feed(self, chunk: bytes, *, final=False):
         if chunk:
             self.bytes_seen += len(chunk)
+            if self.queries.pending:
+                self.queries.pending.bytes_seen += len(chunk)
             self.last_byte = now()
         before = self.reader.rejected
         frames = self.reader.finish() if final else self.reader.feed(chunk)

@@ -4,6 +4,12 @@ The existing feed uses `taitgrab`, `grabserial3.py` and `cddi_channel.php`.
 The experimental `taitd` reader runs separately. Start with offline replay.
 It requires Python 3.11+ and runs from this checkout.
 
+## Optional radio queries
+
+The daemon can [query the radio and read the TM8200 display](docs/interrogation.md)
+on explicit request. Existing installations stay passive until enabled
+per radio. Test the model query before attempting a display refresh.
+
 ## Permanent installation
 
 Follow the [Starbase deployment guide](docs/deployment.md) to install
@@ -103,7 +109,7 @@ The decoder checks ASCII progress length and checksum, accepts PTYPE 21
 for the configured model and 05/06 for carrier state, and discards records
 over 4096 bytes until CR or LF. It ignores unknown modes and ambiguous
 short TM8100 channel numbers. For a short scan marker the group is unknown.
-Other binary traffic is opaque. SDM decoding and radio commands are planned separately.
+Other binary traffic is opaque. SDM decoding and channel control are planned separately.
 
 ## Live bench test on Linux
 

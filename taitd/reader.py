@@ -20,6 +20,7 @@ class Radio:
     baud: int = 19200
     port: int | None = None
     capabilities: dict[str, str] = field(default_factory=dict)
+    allow_queries: bool = False
     retention_days: int = 14
     capture_timezone: str = "Australia/Perth"
 
@@ -30,6 +31,8 @@ class Radio:
         if not isinstance(config.get(radio_id), dict):
             raise ValueError(f"Missing radio section [{radio_id}] in {path}")
         radio = cls(**config[radio_id])
+        if type(radio.allow_queries) is not bool:
+            raise ValueError("allow_queries must be true or false")
         if radio.model not in ("TM8100", "TM8200"):
             raise ValueError(f"Unsupported model {radio.model!r}")
         if type(radio.baud) is not int or radio.baud <= 0:
