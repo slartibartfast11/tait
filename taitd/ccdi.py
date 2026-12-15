@@ -101,11 +101,14 @@ def decode_channel(model: Model, data: str) -> Channel | None:
     if model == "TM8200" and len(data) == 9:
         zone, number = int(data[3:5]), int(data[5:])
     elif model == "TM8100" and len(data) in (4, 5):
-        # The short TM8100 form is ambiguous. Only the scanning and
-        # invalid markers are established by the existing metadata parser.
-        if len(data) == 4 and mode not in ("scanning", "invalid"):
-            return None
-        zone, number = None, None if len(data) == 4 else int(data[3:])
+        # TM8110 P04 210n reports a one-digit selection. Keep the short
+        # scan marker separate and avoid inferring captures from it.
+        if len(data) == 4:
+            if mode == "scanning":
+                return Channel("scanning")
+            if mode not in ("selected", "invalid"):
+                return None
+        zone, number = None, int(data[3:])
     else:
         return None
 

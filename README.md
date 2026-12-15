@@ -122,7 +122,8 @@ labels to stdout. No shared-memory files or uploaders are touched.
 
 The decoder checks ASCII progress length and checksum, accepts PTYPE 21
 for the configured model and 05/06 for carrier state, and discards records
-over 4096 bytes until CR or LF. It ignores unknown modes and ambiguous
+over 4096 bytes until CR or LF. TM8100 single-digit selections are decoded
+even when omitted by the legacy PHP script. It ignores other ambiguous
 short TM8100 channel numbers. For a short scan marker the group is unknown.
 Other binary traffic is opaque. SDM decoding is planned separately.
 

@@ -52,7 +52,10 @@ class DecoderTests(unittest.TestCase):
 
     def test_short_tm8100_markers(self):
         self.assertEqual(decode_channel("TM8100", "2111"), Channel("scanning"))
-        self.assertIsNone(decode_channel("TM8100", "2101"))
+        self.assertEqual(decode_channel("TM8100", "2101"), Channel("selected", channel=1))
+        self.assertEqual(decode_channel("TM8100", "2110"), Channel("scanning"))
+        self.assertIsNone(decode_channel("TM8100", "2121"))
+        self.assertIsNone(decode_channel("TM8200", "2109"))
 
     def test_device_resolution(self):
         with tempfile.TemporaryDirectory() as temp:

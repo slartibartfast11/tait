@@ -97,10 +97,23 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await task)["change_sent"])
         self.assertTrue(self.port.writes.empty())
 
-    async def test_ambiguous_short_preflight_blocks_change(self):
+    async def test_tm8110_one_digit_read_and_change(self):
+        self.setup_radio(replace(RADIO, model="TM8100"))
+        task = self.start(channel=2)
+        await self.expect(READ, b".p04210960\r.")  # Live radio4 report
+        await self.expect(b"g01206\r", b".p04210267\r.")  # Simulated change
+        await self.expect(READ, b".p04210267\r.")
+        result = await task
+        self.assertEqual(result["before"]["channel"], 9)
+        self.assertEqual(result["channel"]["channel"], 2)
+        self.assertEqual(result["match"], "observed_target")
+        self.assertEqual([r["channel"]["channel"] for r in self.m.recent(["channel.*"])],
+                         [9, 2])
+
+    async def test_ambiguous_short_capture_blocks_change(self):
         self.setup_radio(replace(RADIO, model="TM8100"))
         task = self.start(channel=23)
-        await self.expect(READ, encode_frame("p", "2101"))
+        await self.expect(READ, encode_frame("p", "2121"))
         with self.assertRaises(QueryError) as err:
             await task
         self.assertFalse(err.exception.change_attempted)
