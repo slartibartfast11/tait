@@ -101,6 +101,16 @@ function reportRows(r) {
         const stamp = row.insertCell();
         stamp.textContent = clock.format(when);
         stamp.title = day.format(when) + " AWST";
+        // Use the channel snapshot attached to this report, not the current
+        // radio state. A scan group is not an identified RX channel.
+        const channel = item.channel;
+        const channelCell = row.insertCell();
+        const identified = channel?.channel != null &&
+            ["selected", "captured", "temporary"].includes(channel.mode);
+        channelCell.textContent = identified ? activityChannel({
+            number:channel.channel, zone:channel.zone}) : "—";
+        channelCell.title = identified ? "Channel reported when this event was received" :
+            "No individual channel identified when this event was received";
         const label = document.createElement("span");
         const full = item.event === "position.report";
         label.className = "badge " + (full ? "captured" : item.ani ? "scanning" : "selected");

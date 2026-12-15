@@ -99,7 +99,10 @@ capabilities, the console shows up to 30 recent GPS, partial and ANI
 reports per radio, newest first. Open [radio1](http://127.0.0.1:8210/#radio1)
 for 6AR. Received times are Perth processing times, including during
 replay. GPS times come from the unit in UTC. A partial or ANI report
-never inherits an earlier location. Clicking coordinates shares those
+never inherits an earlier location. The Channel column shows the reported
+channel and zone at receipt (e.g. Z2/139), not the current radio state.
+A dash means no individual channel was identified; scan group numbers
+are not substituted for channels. Clicking coordinates shares those
 coordinates with OpenStreetMap in a new tab. The console loads no map tiles.
 
 The panel sends all enabled radios' reports to connected browsers, including

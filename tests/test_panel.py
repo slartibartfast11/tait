@@ -257,12 +257,17 @@ class LivePanelTests(unittest.TestCase):
         self.config.write_text(self.config.read_text() + 'capabilities={position="enabled"}\n')
         self.start("server", "radio3", "--live")
         gps = bytes.fromhex("80 00 12 81 82 83 93 1b 99 19 b1 68 21 40 95 00 73")
-        os.write(self.master, gps + b"\r")
+        os.write(self.master, b".p0921202023863\r." + gps + b"\r")
         self.start("panel", "--port", str(self.port))
         self.open_feed()
         state = self.until("connected", True)
         self.assertEqual(state["reports"][0]["position"]["unit_id"], "0012")
-        self.assertEqual(state["history"], [])
+        captured = {"mode": "captured", "zone": 2, "channel": 238, "group": None}
+        self.assertEqual(state["reports"][0]["channel"], captured)
+        self.assertEqual(state["history"][-1]["channel"], captured)
+        os.write(self.master, b".p0921002065364\r.")
+        selected = {"mode": "selected", "zone": 2, "channel": 653, "group": None}
+        self.until("channel", selected)
         os.write(self.master, gps[:6] + b"\r\x82\x00\x34\r")
         for _ in range(3):
             update = next(self.events)["radios"]
@@ -271,6 +276,8 @@ class LivePanelTests(unittest.TestCase):
         self.assertNotIn("history", update[0])
         self.assertEqual([e["event"] for e in update[0]["reports"]],
                          ["position.report", "position.partial", "ani.report"])
+        self.assertEqual([e["channel"] for e in update[0]["reports"]],
+                         [captured, selected, selected])
 
     def test_live_panel_and_restart(self):
         daemon = self.start("server", "radio3", "--live")
