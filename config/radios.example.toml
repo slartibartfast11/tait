@@ -1,0 +1,23 @@
+[radio1]
+name = "6AR"
+model = "TM8100"
+device = "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4100"
+baud = 19200
+
+[radio2]
+name = "VHF Mid"
+model = "TM8100"
+device = "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4101"
+baud = 19200
+
+[radio3]
+name = "VHF Hi"
+model = "TM8200"
+device = "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4102"
+baud = 19200
+
+[radio4]
+name = "UHF"
+model = "TM8100"
+device = "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4103"
+baud = 19200
