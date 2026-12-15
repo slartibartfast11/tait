@@ -43,6 +43,55 @@ Keep the listeners private and use trusted local accounts. Host, origin and
 target checks protect the browser interface from cross-site requests.
 They do not authenticate local programs. No public web listener is needed.
 
+## Authenticated Apache reverse proxy
+
+The console can also be mounted beneath a URL prefix, for example
+`https://radio.example.invalid/tait/`. The trailing slash is required for
+browser-relative asset, event stream, command and statistics URLs. Keep the
+panel and all radio daemons bound to loopback; proxy only the panel.
+The panel has no authentication of its own.
+
+Example Apache HTTPS virtual-host excerpt using an existing
+mod_auth_openidc client configuration (replace the public hostname and
+authorised username):
+
+```apache
+# OIDCRedirectURI https://radio.example.invalid/oidc/callback
+<Location /oidc/callback>
+    AuthType openid-connect
+    Require user YOUR_USERNAME
+</Location>
+
+<Location /tait/>
+    AuthType openid-connect
+    Require user YOUR_USERNAME
+
+    RequestHeader unset Origin "expr=req('Origin') != 'https://radio.example.invalid'"
+    RequestHeader edit Origin "^https://radio[.]example[.]invalid$" "http://127.0.0.1:8210"
+</Location>
+
+ProxyRequests Off
+ProxyPreserveHost Off
+RedirectMatch 302 ^/tait$ /tait/
+ProxyPass /tait/ http://127.0.0.1:8210/ connectiontimeout=5 timeout=60
+ProxyPassReverse /tait/ http://127.0.0.1:8210/
+SetEnvIf Request_URI "^/tait/events$" no-gzip=1
+```
+
+The example assumes the OIDC callback is handled locally by Apache
+and that no broader proxy rule takes precedence. Register the exact
+callback URI with the identity provider. Do not expose the daemon ports
+or create unprotected root-level aliases for the panel APIs.
+
+The backend still checks the loopback Host, same-origin command POSTs
+and radio target header. Translate only the exact trusted public Origin
+inside the protected location; never manufacture a valid Origin for
+missing or foreign values. Restrict access to authorised operators
+because the console can retune receivers and show AVL data.
+After authenticating, verify the CSS, SSE, utilisation and activity
+requests all stay under the mounted prefix. A command with a missing
+or foreign Origin must still be rejected.
+
 ## AVL reports
 
 Update the daemon and panel together. With `position = "enabled"` in
@@ -50,7 +99,10 @@ capabilities, the console shows up to 30 recent GPS, partial and ANI
 reports per radio, newest first. Open [radio1](http://127.0.0.1:8210/#radio1)
 for 6AR. Received times are Perth processing times, including during
 replay. GPS times come from the unit in UTC. A partial or ANI report
-never inherits an earlier location. Clicking coordinates shares those
+never inherits an earlier location. The Channel column shows the reported
+channel and zone at receipt (e.g. Z2/139), not the current radio state.
+A dash means no individual channel was identified; scan group numbers
+are not substituted for channels. Clicking coordinates shares those
 coordinates with OpenStreetMap in a new tab. The console loads no map tiles.
 
 The panel sends all enabled radios' reports to connected browsers, including

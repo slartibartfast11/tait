@@ -186,7 +186,7 @@ td.missing{color:#99a0a4}
 #reportCount,#noReports{color:var(--quiet);font-size:14px}
 #noReports{text-align:center;padding:24px 12px}
 .reportScroll{overflow-x:auto}
-#avl table{table-layout:auto;min-width:735px;white-space:nowrap}
+#avl table{table-layout:auto;min-width:815px;white-space:nowrap}
 #avl th,#avl td{width:auto;padding:10px 12px}
 #avl tr>:first-child{padding-left:20px}
 #avl tr>:last-child{text-align:right;padding-right:20px}

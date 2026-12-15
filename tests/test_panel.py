@@ -2,6 +2,7 @@ import asyncio
 import http.client
 import json
 import os
+import re
 import select
 import socket
 import sqlite3
@@ -13,6 +14,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urljoin
 
 from fastapi import HTTPException
 
@@ -102,6 +104,26 @@ class PanelTests(unittest.TestCase):
             self.assertEqual(result["channels"][0]["segments"], 1)
             self.assertIsNone(result["channels"][1]["channel"])
             b.db.close()
+
+    def test_panel_urls_support_reverse_proxy_prefix(self):
+        assets = ROOT / "taitd" / "panel_assets"
+        html = (assets / "index.html").read_text()
+        js = (assets / "panel.js").read_text()
+        # Inspect the actual browser request literals, not the backend
+        # route definitions. Root-relative paths would escape /tait/.
+        urls = re.findall(r'<(?:link|script)\b[^>]*\b(?:href|src)="([^"]+)"', html)
+        urls += re.findall(r'\b(?:fetch|EventSource)\(\s*"([^"]+)"', js)
+        self.assertCountEqual(urls, [
+            "./assets/panel.css", "./assets/panel.js", "./events",
+            "./command/", "./activity/", "./utilisation/",
+        ])
+        for prefix in ("/", "/tait/", "/nested/radios/"):
+            page = "https://radio.example.invalid" + prefix
+            for url in urls:
+                with self.subTest(prefix=prefix, url=url):
+                    self.assertEqual(urljoin(page, url), page + url[2:])
+            self.assertEqual(urljoin(page, "#radio3"), page + "#radio3")
+        self.assertIn('window.history.replaceState(null, "", "#" + id)', js)
 
     def test_config(self):
         path = ROOT / "config/radios.example.toml"
@@ -235,12 +257,17 @@ class LivePanelTests(unittest.TestCase):
         self.config.write_text(self.config.read_text() + 'capabilities={position="enabled"}\n')
         self.start("server", "radio3", "--live")
         gps = bytes.fromhex("80 00 12 81 82 83 93 1b 99 19 b1 68 21 40 95 00 73")
-        os.write(self.master, gps + b"\r")
+        os.write(self.master, b".p0921202023863\r." + gps + b"\r")
         self.start("panel", "--port", str(self.port))
         self.open_feed()
         state = self.until("connected", True)
         self.assertEqual(state["reports"][0]["position"]["unit_id"], "0012")
-        self.assertEqual(state["history"], [])
+        captured = {"mode": "captured", "zone": 2, "channel": 238, "group": None}
+        self.assertEqual(state["reports"][0]["channel"], captured)
+        self.assertEqual(state["history"][-1]["channel"], captured)
+        os.write(self.master, b".p0921002065364\r.")
+        selected = {"mode": "selected", "zone": 2, "channel": 653, "group": None}
+        self.until("channel", selected)
         os.write(self.master, gps[:6] + b"\r\x82\x00\x34\r")
         for _ in range(3):
             update = next(self.events)["radios"]
@@ -249,6 +276,8 @@ class LivePanelTests(unittest.TestCase):
         self.assertNotIn("history", update[0])
         self.assertEqual([e["event"] for e in update[0]["reports"]],
                          ["position.report", "position.partial", "ani.report"])
+        self.assertEqual([e["channel"] for e in update[0]["reports"]],
+                         [captured, selected, selected])
 
     def test_live_panel_and_restart(self):
         daemon = self.start("server", "radio3", "--live")
