@@ -64,7 +64,7 @@ class Station:
 
     def offline(self, phase):
         return dict(self.info, phase=phase, connected=False, channel=None, busy=None,
-                    history=[], query=False, control=False, scan=None, session=None)
+                    history=[], reports=[], query=False, control=False, scan=None, session=None)
 
     def run(self):
         while not self.stop.is_set():
@@ -77,7 +77,9 @@ class Station:
 
     def listen(self):
         with closing(http.client.HTTPConnection("127.0.0.1", self.radio.port, timeout=35)) as conn:
-            conn.request("GET", "/api/v1/events?types=channel.*,receiver.*,radio.*",
+            avl = self.radio.capabilities.get("position") == "enabled"
+            types = "channel.*,receiver.*,radio.*" + (",position.*,ani.*" if avl else "")
+            conn.request("GET", "/api/v1/events?types=" + types,
                          headers={"Accept": "text/event-stream"})
             with conn.getresponse() as response:
                 if response.status != 200 or response.headers.get_content_type() != "text/event-stream":
@@ -95,11 +97,17 @@ class Station:
                         if policy["radio"] != self.key:
                             raise ValueError("Wrong radio policy")
                         # Subscribe first. Later events are buffered in the socket.
-                        _, recent = request_json(self.radio.port,
-                            f"events/recent?types=channel.*&limit={HISTORY}")
-                        history = [e for e in recent if e["radio"] == self.key and
-                                   e["id"].startswith(prefix + ":") and
-                                   int(e["id"].split(":")[1]) <= int(sequence)]
+                        def recent(filters):
+                            _, events = request_json(self.radio.port,
+                                f"events/recent?types={filters}&limit={HISTORY}")
+                            return [e for e in events if e["radio"] == self.key and
+                                    e["id"].startswith(prefix + ":") and
+                                    int(e["id"].split(":")[1]) <= int(sequence)]
+
+                        history = recent("channel.*")
+                        reports = recent("position.*,ani.*") if avl else []
+                    elif avl and item["event"].startswith(("position.", "ani.")):
+                        reports = (reports + [item])[-HISTORY:]
                     elif item["event"].startswith("channel."):
                         history = (history + [item])[-HISTORY:]
                     live = item["source"] == "serial" and item["connected"] is True
@@ -110,7 +118,7 @@ class Station:
                     self.state = dict(self.info, phase=item["phase"], source=item["source"],
                         connected=live, session=session, channel=item["channel"], busy=item["busy"],
                         query=query, control=control, scan=policy.get("scan_target") if control else None,
-                        history=history)
+                        history=history, reports=reports)
 
     def command(self, action, body):
         if not self.lock.acquire(blocking=False):
@@ -169,6 +177,8 @@ async def stream(stations):
             update = state.copy()
             if old and old["history"] is state["history"]:
                 del update["history"]
+            if old and old["reports"] is state["reports"]:
+                del update["reports"]
             changes.append(update)
         if changes or time.monotonic() >= deadline:
             yield "data: " + json.dumps({"radios": changes}, separators=(",", ":")) + "\n\n"

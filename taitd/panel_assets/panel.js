@@ -13,7 +13,7 @@ let active, online = false, feed, watchdog, previousLog, lastNumber, noticeTimer
 const connected = r => online && r.connected;
 const replay = r => online && r.source === "replay";
 const scan = r => r.channel?.mode === "scanning";
-const configured = r => r.capabilities.position === "enabled" ? "Position only" :
+const configured = r => r.capabilities.position === "enabled" ? "AVL" :
     r.capabilities.receiver_activity === "enabled" && r.capabilities.channel_reporting !== "enabled"
         ? "Carrier only" : "Waiting";
 
@@ -74,6 +74,44 @@ function figures(number, unit) {
             svg.append(path);
         });
         el("digits").append(svg);
+    }
+}
+
+let previousReports;
+function reportRows(r) {
+    el("avl").hidden = r.capabilities.position !== "enabled";
+    if (el("avl").hidden || previousReports === r.reports) return;
+    previousReports = r.reports;
+    el("reports").replaceChildren();
+    el("noReports").hidden = r.reports.length > 0;
+    el("reportCount").textContent = r.reports.length ? "Latest " + r.reports.length : "";
+    for (const item of r.reports.slice().reverse()) {
+        const data = item.position || item.ani;
+        const row = el("reports").insertRow();
+        const when = new Date(item.timestamp);
+        const stamp = row.insertCell();
+        stamp.textContent = clock.format(when);
+        stamp.title = day.format(when) + " AWST";
+        const label = document.createElement("span");
+        const full = item.event === "position.report";
+        label.className = "badge " + (full ? "captured" : item.ani ? "scanning" : "selected");
+        label.textContent = full ? "GPS" : item.ani ? "ANI" : "Partial";
+        row.insertCell().append(label);
+        for (const value of [data.unit_id, data.status, data.time_utc]) {
+            row.insertCell().textContent = value ?? "—";
+        }
+        const locationCell = row.insertCell();
+        if (full && Number.isFinite(data.latitude) && Number.isFinite(data.longitude)) {
+            const link = document.createElement("a");
+            const lat = data.latitude.toFixed(5), lon = data.longitude.toFixed(5);
+            link.textContent = lat + ", " + lon;
+            link.href = "https://www.openstreetmap.org/?mlat=" + lat + "&mlon=" + lon + "#map=15/" + lat + "/" + lon;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.title = "Open coordinates in OpenStreetMap";
+            locationCell.append(link);
+        } else locationCell.textContent = "—";
+        row.insertCell().textContent = data.speed_kmh?.toFixed(1) ?? "—";
     }
 }
 
@@ -160,6 +198,7 @@ function draw() {
         !r.control ? "Monitor only · Controls disabled" : r.scan ?
         (scanning ? "Already scanning · " : "Scan target · ") + scanLabel :
         "Scan unavailable · Set scan_target in radios.toml";
+    reportRows(r);
     historyRows(r, control);
 }
 
@@ -234,6 +273,7 @@ function connect() {
         online = true;
         for (const item of JSON.parse(event.data).radios) {
             const old = radios.get(item.radio);
+            if (!item.reports) item.reports = old?.reports || [];
             if (!item.history) item.history = old?.history || [];
             if (active === item.radio && old && (old.session !== item.session || !item.connected)) {
                 el("tune").reset();

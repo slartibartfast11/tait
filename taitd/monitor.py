@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from .ccdi import ProgressReader, RadioState
 from .reader import Radio
+from .position import decode
 from .queries import Queries
 
 
@@ -24,16 +25,31 @@ class Monitor:
         self.phase = "starting"
         self.state = RadioState(radio.model)
         self.queries = Queries(radio)
-        self.reader = ProgressReader(self.queries.receive, self.queries.invalid)
+        self.reader = self.new_reader()
         self.started = now()
         self.last_byte = self.last_progress = None
-        self.last_receiver = self.last_channel = None
+        self.last_receiver = self.last_channel = self.last_position = None
         self.bytes_seen = self.rejected = 0
         self.error = None
         self.session = uuid4().hex
         self.sequence = 0
         self.history = deque(maxlen=history)
         self.changed = asyncio.Event()
+
+    def new_reader(self):
+        enabled = self.radio.capabilities.get("position") == "enabled"
+        return ProgressReader(self.queries.receive, self.queries.invalid,
+                              self.burst if enabled else None)
+
+    def burst(self, payload):
+        result = decode(payload)
+        if result is None:
+            self.rejected += 1
+            return
+        event, fields = result
+        if event == "position.report":
+            self.last_position = now()
+        self.publish(event, **{event.split(".")[0]: fields})
 
     def info(self):
         return {
@@ -53,7 +69,7 @@ class Monitor:
             "last_byte_at": self.last_byte, "last_progress_at": self.last_progress,
             "last_receiver_change_at": self.last_receiver,
             "last_channel_change_at": self.last_channel,
-            "last_position_at": None, "error": self.error,
+            "last_position_at": self.last_position, "error": self.error,
         }
 
     def snapshot(self):
@@ -63,9 +79,9 @@ class Monitor:
             "id": f"{self.session}:{self.sequence}", **asdict(self.state),
         }
 
-    def publish(self, event):
+    def publish(self, event, **details):
         self.sequence += 1
-        record = dict(self.snapshot(), event=event, timestamp=now())
+        record = dict(self.snapshot(), event=event, timestamp=now(), **details)
         self.history.append((self.sequence, record))
         self.changed.set()
         self.changed = asyncio.Event()
@@ -76,7 +92,7 @@ class Monitor:
         self.phase, self.error = phase, error
         if phase == "disconnected":
             self.state = RadioState(self.radio.model)
-            self.reader = ProgressReader(self.queries.receive, self.queries.invalid)
+            self.reader = self.new_reader()
         self.publish("radio." + phase)
 
     def feed(self, chunk: bytes, *, final=False):

@@ -43,6 +43,20 @@ Keep the listeners private and use trusted local accounts. Host, origin and
 target checks protect the browser interface from cross-site requests.
 They do not authenticate local programs. No public web listener is needed.
 
+## AVL reports
+
+Update the daemon and panel together. With `position = "enabled"` in
+capabilities, the console shows up to 30 recent GPS, partial and ANI
+reports per radio, newest first. Open [radio1](http://127.0.0.1:8210/#radio1)
+for 6AR. Received times are Perth processing times, including during
+replay. GPS times come from the unit in UTC. A partial or ANI report
+never inherits an earlier location. Clicking coordinates shares those
+coordinates with OpenStreetMap in a new tab. The console loads no map tiles.
+
+The panel sends all enabled radios' reports to connected browsers, including
+unit IDs and locations. Keep access private. The Broadcastify metadata
+client continues to handle channel changes separately.
+
 ## Operating the console
 
 - Choose a radio to show its channel and receiver status. The screen is

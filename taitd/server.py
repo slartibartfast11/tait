@@ -186,9 +186,9 @@ def create_app(radio_id, radio, *, replay_path=None, capture_path=None, capture_
     def parse_filters(types):
         filters = types.split(",") if types else []
         if len(filters) > 16 or any(
-            not re.fullmatch(r"(radio|channel|receiver)\.(\*|[a-z_]+)", f) for f in filters
+            not re.fullmatch(r"(radio|channel|receiver|position|ani)\.(\*|[a-z_]+)", f) for f in filters
         ):
-            raise HTTPException(400, "Use comma-separated event names or channel.*,receiver.*,radio.*")
+            raise HTTPException(400, "Use comma-separated event names or channel.*,receiver.*,radio.*,position.*,ani.*")
         return filters
 
     @app.get("/api/v1/events/recent")

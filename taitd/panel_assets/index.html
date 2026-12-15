@@ -63,6 +63,19 @@
     </form>
   </section>
   <div class="strip"><div id="access">Waiting for radio data</div><output id="notice" aria-live="polite"></output></div>
+  <section class="history" id="avl" aria-labelledby="avlTitle" hidden>
+    <div class="toolbar">
+      <h2 id="avlTitle"><svg><use href="#target"/></svg>AVL reports</h2>
+      <span id="reportCount"></span>
+    </div>
+    <div class="reportScroll">
+      <table>
+        <thead><tr><th>Received AWST</th><th>Report</th><th>Unit ID</th><th>Status</th><th>GPS UTC</th><th>Position ↗</th><th>km/h</th></tr></thead>
+        <tbody id="reports"></tbody>
+      </table>
+    </div>
+    <p id="noReports">Waiting for GPS or ANI reports</p>
+  </section>
   <section class="history" aria-labelledby="logtitle">
     <div class="toolbar">
       <h2 id="logtitle"><svg><use href="#wave"/></svg>Channel activity</h2>
