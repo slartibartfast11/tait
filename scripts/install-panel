@@ -1,0 +1,15 @@
+#!/bin/bash
+# Install or update just the web console on an existing taitd deployment.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ ! -x /opt/tait/.venv/bin/python || ! -f /opt/tait/taitd/metadata.py ]]; then
+    echo 'Install the radio services first. See docs/deployment.md.' >&2
+    exit 1
+fi
+sudo install -d -m 0755 /opt/tait/taitd/panel_assets
+sudo install -m 0644 taitd/panel.py /opt/tait/taitd/
+sudo install -m 0644 taitd/panel_assets/{index.html,panel.js,panel.css} /opt/tait/taitd/panel_assets/
+sudo install -m 0644 systemd/tait-panel.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemd-analyze verify tait-panel.service
+echo 'Panel installed. Start with sudo systemctl enable --now tait-panel or restart an existing panel.'

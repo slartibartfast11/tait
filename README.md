@@ -4,6 +4,13 @@ The existing feed uses `taitgrab`, `grabserial3.py` and `cddi_channel.php`.
 The experimental `taitd` reader runs separately. Start with offline replay.
 It requires Python 3.11+ and runs from this checkout.
 
+## Web control head
+
+The [radio console](docs/panel.md) shows the configured radios, RX state
+and recent channel activity in Perth time. Run `python -m taitd.panel`
+on an installed host, then open [the local panel](http://127.0.0.1:8210/).
+The guide covers SSH access and optional systemd installation.
+
 ## Optional radio queries
 
 Run `python -m taitd.ctl radio3 watch` to follow channel and receiver

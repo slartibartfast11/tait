@@ -1,0 +1,220 @@
+import asyncio
+import http.client
+import json
+import os
+import select
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi import HTTPException
+
+from taitd.metadata import snapshots
+from taitd.panel import Station, load_radios, stream
+from taitd.reader import Radio
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class PanelTests(unittest.TestCase):
+    def setUp(self):
+        self.station = Station("radio3", Radio("VHF Hi", "TM8200", "/unused", port=8213,
+                                               allow_control=True, allow_queries=True))
+        self.station.state.update(connected=True, session="one", query=True, control=True,
+                                  channel={"mode": "captured", "zone": 2, "channel": 354, "group": None})
+
+    def test_config(self):
+        path = ROOT / "config/radios.example.toml"
+        radios = load_radios(path, 8210)
+        self.assertEqual(len(radios), 4)
+        self.assertFalse(any(r.allow_control for r in radios.values()))
+        with self.assertRaises(ValueError):
+            load_radios(path, 8213)
+
+    @patch("taitd.panel.request_json")
+    def test_policy_and_stale_capture(self, send):
+        for action, args in [("select", {"channel": True}), ("select", {"channel": "653"}),
+                             ("select", {"channel": 1, "raw": "g"}), ("select", {"channel": 10000}),
+                             ("select", {"channel": 2, "zone": -1}), ("raw", {}),
+                             ("hold", {}), ("resume", {}), ("channel", {"extra": 1})]:
+            with self.subTest(action=action, args=args), self.assertRaises(HTTPException):
+                self.station.command(action, {"session": "one", "args": args})
+        with self.assertRaises(HTTPException):
+            self.station.command("hold", {"session": "one", "args": {},
+                "capture": dict(self.station.state["channel"], channel=123)})
+        with self.assertRaises(HTTPException):
+            self.station.command("select", {"session": "old", "args": {"channel": 653}})
+        self.station.state["control"] = False
+        with self.assertRaises(HTTPException):
+            self.station.command("select", {"session": "one", "args": {"channel": 653}})
+        send.assert_not_called()
+
+    @patch("taitd.panel.request_json")
+    def test_hold_only_for_current_capture(self, send):
+        send.return_value = 200, {"radio": "radio3", "action": "hold"}
+        self.station.command("hold", {"session": "one", "args": {},
+                                      "capture": self.station.state["channel"]})
+        send.assert_called_once_with(8213, "control/hold", "radio3", {})
+
+    @patch("taitd.panel.request_json")
+    def test_no_retry_on_lost_reply(self, send):
+        send.side_effect = ConnectionResetError()
+        with self.assertRaises(HTTPException) as error:
+            self.station.command("select", {"session": "one", "args": {"channel": 0}})
+        self.assertEqual(error.exception.status_code, 502)
+        send.assert_called_once_with(8213, "control/select", "radio3", {"channel": 0})
+
+    def test_receiver_changes_do_not_resend_history(self):
+        async def check():
+            feed = stream({"radio3": self.station})
+            self.assertIn("history", await anext(feed))
+            self.station.state = dict(self.station.state, busy=True)
+            change = await anext(feed)
+            self.assertNotIn("history", change)
+            self.assertIn('"busy":true', change)
+            await feed.aclose()
+        asyncio.run(check())
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "Linux pseudo-terminal")
+class LivePanelTests(unittest.TestCase):
+    """Use real HTTP, SSE, daemon and serial paths without a physical radio."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.config = Path(tmp.name) / "radios.toml"
+        self.master, slave = os.openpty()
+        self.addCleanup(os.close, self.master)
+        self.addCleanup(os.close, slave)
+        with socket.socket() as a, socket.socket() as b:
+            a.bind(("127.0.0.1", 0))
+            b.bind(("127.0.0.1", 0))
+            self.port, self.serial_port = a.getsockname()[1], b.getsockname()[1]
+        self.config.write_text(
+            f'[radio3]\nname="VHF Hi"\nmodel="TM8200"\ndevice="{os.ttyname(slave)}"\n'
+            f'port={self.serial_port}\nallow_queries=true\nallow_control=true\n'
+            'scan_target={zone=2,group=1,selector=1}\n')
+        self.headers = {"Content-Type": "application/json", "X-Tait-Radio": "radio3",
+                        "Origin": f"http://127.0.0.1:{self.port}"}
+
+    def start(self, module, *args):
+        proc = subprocess.Popen([sys.executable, "-m", "taitd." + module, *args, "--config", self.config],
+                                cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(self.stop, proc)
+        port, path = (self.port, "/") if module == "panel" else (self.serial_port, "/api/v1/status")
+        deadline = time.monotonic() + 9
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                self.fail(proc.stderr.read())
+            try:
+                with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=2)) as conn:
+                    conn.request("GET", path)
+                    with conn.getresponse() as response:
+                        data = response.read()
+                        if module == "panel" or json.loads(data)["phase"] in ("connected", "complete"):
+                            return proc
+            except ConnectionRefusedError:
+                pass
+            time.sleep(.04)
+        self.fail("Startup timed out")
+
+    @staticmethod
+    def stop(proc):
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=6)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        proc.stderr.close()
+
+    def client(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=9)
+        self.addCleanup(conn.close)
+        return conn
+
+    def open_feed(self):
+        client = self.client()
+        client.request("GET", "/events")
+        self.response = client.getresponse()
+        self.addCleanup(self.response.close)
+        self.assertEqual(self.response.status, 200)
+        self.events = snapshots(self.response)
+
+    def until(self, field, value):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            for state in next(self.events)["radios"]:
+                if state.get(field) == value:
+                    return state
+        self.fail(f"No {field}={value}")
+
+    def test_live_panel_and_restart(self):
+        daemon = self.start("server", "radio3", "--live")
+        os.write(self.master, b".p0921102000170\r.p0921202023863\r.")
+        self.start("panel", "--port", str(self.port))
+        self.open_feed()
+        state = self.until("connected", True)
+        self.assertTrue(state["control"])
+        self.assertEqual(state["history"][-1]["channel"]["channel"], 238)
+        self.assertEqual(state["scan"]["group"], 1)
+        client = self.client()
+        for path in ("/", "/assets/panel.js", "/assets/panel.css"):
+            client.request("GET", path)
+            with client.getresponse() as response:
+                self.assertEqual(response.status, 200)
+                self.assertIn("frame-ancestors 'none'", response.getheader("Content-Security-Policy"))
+                self.assertTrue(response.read())
+        body = json.dumps({"session": state["session"], "args": {"zone": 2, "channel": 653}})
+        path = "/command/radio3/select"
+        for headers in ({"Origin": "http://example.net"}, {"X-Tait-Radio": "radio4"}):
+            client.request("POST", path, body, self.headers | headers)
+            with client.getresponse() as response:
+                self.assertEqual(response.status, 403)
+                response.read()
+        self.assertFalse(select.select([self.master], [], [], .1)[0])
+        client.request("POST", path, body, self.headers)
+        for command, reply in [(b"f03052A0\r", b".p0921202023863\r."),
+                               (b"g0602065303\r", b".p0921002065364\r."),
+                               (b"f03052A0\r", b".p0921002065364\r.")]:
+            self.assertTrue(select.select([self.master], [], [], 3)[0])
+            self.assertEqual(os.read(self.master, 256), command)
+            os.write(self.master, reply)
+        with client.getresponse() as response:
+            self.assertEqual(response.status, 200)
+            result = json.load(response)
+            self.assertEqual(result["match"], "observed_target")
+        self.until("channel", result["channel"])
+        self.stop(daemon)
+        self.assertFalse(self.until("phase", "offline")["control"])
+        self.start("server", "radio3", "--live")
+        new = self.until("connected", True)
+        self.assertNotEqual(new["session"], state["session"])
+        self.assertIsNone(new["channel"])
+        client = self.client()
+        client.request("POST", path, body, self.headers)
+        with client.getresponse() as response:
+            self.assertEqual(response.status, 409)
+        self.assertFalse(select.select([self.master], [], [], .1)[0])
+
+    def test_replay_cannot_control(self):
+        self.start("server", "radio3", "--replay", ROOT / "tests/fixtures/high.txt")
+        self.start("panel", "--port", str(self.port))
+        self.open_feed()
+        state = self.until("phase", "complete")
+        self.assertEqual(state["source"], "replay")
+        self.assertFalse(state["control"])
+        self.assertFalse(state["query"])
+        client = self.client()
+        client.request("POST", "/command/radio3/resume",
+                       json.dumps({"session": state["session"], "args": {}}), self.headers)
+        with client.getresponse() as response:
+            self.assertEqual(response.status, 409)

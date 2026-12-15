@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tait · Radio console</title>
+<link rel="stylesheet" href="/assets/panel.css">
+<script defer src="/assets/panel.js"></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="antenna" viewBox="0 0 24 24"><circle cx="12" cy="9" r="1.6"/><path d="M8 21l4-10 4 10m-6-3h4M8 5a5.6 5.6 0 0 0 0 8m8-8a5.6 5.6 0 0 1 0 8M5 2a10 10 0 0 0 0 14M19 2a10 10 0 0 1 0 14"/></symbol>
+  <symbol id="scan" viewBox="0 0 24 24"><path d="M3 8V4a1 1 0 0 1 1-1h4m8 0h4a1 1 0 0 1 1 1v4m0 8v4a1 1 0 0 1-1 1h-4m-8 0H4a1 1 0 0 1-1-1v-4M3 12h18"/></symbol>
+  <symbol id="hold" viewBox="0 0 24 24"><path d="M7 5v14m10-14v14" stroke-width="4"/></symbol>
+  <symbol id="read" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-2 8m-3-8h6V4"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+  <symbol id="pick" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+  <symbol id="wave" viewBox="0 0 24 24"><path d="M2 12h4l3-9 5 18 3-9h5"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  <symbol id="target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r="1.5"/></symbol>
+</svg>
+<header><div class="wrap top">
+  <div class="brand"><span class="logo"><svg><use href="#antenna"/></svg></span><h1>Radio console</h1></div>
+  <div class="meta"><span id="connection"><i class="led"></i><span id="count">Connecting</span></span>
+  <div class="clock"><time id="clocktime">--:--:--</time> AWST</div></div>
+</div></header>
+<main class="wrap">
+  <nav aria-label="Select radio" id="radios"></nav>
+  <template id="station">
+    <button class="station" type="button"><span class="headline"><i class="led"></i><strong></strong><small></small></span>
+    <span class="subline"><span></span><b></b></span></button>
+  </template>
+  <section class="deck" aria-label="Radio control head">
+    <div class="speaker" aria-hidden="true">
+      <div class="maker">TAIT</div>
+      <div class="grille"></div>
+      <div id="model">TM8000</div>
+    </div>
+    <div class="centre">
+      <div class="bezel">
+        <div class="lcd" id="display">
+          <div class="upper"><strong id="name">Connecting</strong><span id="receiver"></span></div>
+          <div class="screen">
+            <div class="screeninfo"><strong id="mode">Waiting</strong><span id="zone"></span></div>
+            <div class="readout"><div id="digits" role="img" aria-label="No channel reported"></div><span id="unit"></span></div>
+          </div>
+        </div>
+      </div>
+      <div class="keys">
+        <button id="channel" type="button" disabled title="Read current channel from the radio"><svg><use href="#read"/></svg>Read</button>
+        <button id="holdChannel" type="button" disabled title="Hold the current scan capture"><svg><use href="#hold"/></svg>Hold</button>
+        <button id="resume" type="button" disabled><svg><use href="#scan"/></svg>Resume</button>
+      </div>
+    </div>
+    <form id="tune" autocomplete="off">
+      <div class="formhead"><svg><use href="#target"/></svg>Channel select</div>
+      <div class="fields">
+        <label>Channel<input disabled id="number" type="text" inputmode="numeric" pattern="[0-9]{1,4}" maxlength="4" required placeholder="—"></label>
+        <label id="zoneField">Zone<input disabled id="area" type="text" inputmode="numeric" pattern="[0-9]{1,2}" maxlength="2" placeholder="Auto" title="Leave blank to stay in the current zone"></label>
+      </div>
+      <button id="select" disabled type="submit">Select <svg><use href="#arrow"/></svg></button>
+    </form>
+  </section>
+  <div class="strip"><div id="access">Waiting for radio data</div><output id="notice" aria-live="polite"></output></div>
+  <section class="history" aria-labelledby="logtitle">
+    <div class="toolbar">
+      <h2 id="logtitle"><svg><use href="#wave"/></svg>Channel activity</h2>
+      <select id="filter" aria-label="Filter channel activity">
+        <option value="">All changes</option><option value="captured">Captures</option>
+        <option value="selected">Selections</option><option value="scanning">Scanning</option>
+      </select>
+    </div>
+    <table>
+      <thead><tr><th>Time <span>AWST</span></th><th>Event</th><th>Channel</th><th>Zone</th><th>Group</th><th aria-label="Load selection"></th></tr></thead>
+      <tbody id="events"></tbody>
+    </table>
+    <p id="empty">Waiting for channel reports</p>
+  </section>
+</main>
+</body>
+</html>

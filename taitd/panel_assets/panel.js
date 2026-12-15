@@ -1,0 +1,257 @@
+"use strict";
+const el = id => document.getElementById(id);
+const radios = new Map(), tabs = new Map(), pending = new Set();
+const modes = {selected:"Selected", captured:"Captured", scanning:"Scanning",
+               temporary:"Temporary", invalid:"Invalid"};
+const clock = new Intl.DateTimeFormat("en-GB", {timeZone:"Australia/Perth", hour12:false,
+                                               hour:"2-digit", minute:"2-digit", second:"2-digit"});
+const day = new Intl.DateTimeFormat("en-AU", {timeZone:"Australia/Perth", dateStyle:"medium"});
+const showTime = () => { el("clocktime").textContent = clock.format(new Date()); };
+showTime();
+setInterval(showTime, 1000);
+let active, online = false, feed, watchdog, previousLog, lastNumber, noticeTimer;
+const connected = r => online && r.connected;
+const replay = r => online && r.source === "replay";
+const scan = r => r.channel?.mode === "scanning";
+const configured = r => r.capabilities.position === "enabled" ? "Position only" :
+    r.capabilities.receiver_activity === "enabled" && r.capabilities.channel_reporting !== "enabled"
+        ? "Carrier only" : "Waiting";
+
+function status(r) {
+    if (!online) return "Reconnecting";
+    if (replay(r)) return "Replay";
+    if (!r.connected) return r.phase === "connecting" ? "Connecting" : "Offline";
+    if (r.busy) return r.channel?.channel == null ? "RX busy" : "RX · Ch " + r.channel.channel;
+    if (r.channel?.channel != null) return "Ch " + r.channel.channel;
+    return modes[r.channel?.mode] || (r.busy === false ? "RX idle" : configured(r));
+}
+
+function drawTabs() {
+    let count = 0;
+    for (const [key, r] of radios) {
+        let tab = tabs.get(key);
+        if (!tab) {
+            tab = el("station").content.firstElementChild.cloneNode(true);
+            tab.querySelector("strong").textContent = r.name;
+            tab.querySelector("small").textContent = key.replace(/^radio(\d+)$/, "R$1");
+            tab.querySelector(".subline span").textContent = r.model;
+            tab.addEventListener("click", () => choose(key));
+            tabs.set(key, tab);
+            el("radios").append(tab);
+        }
+        if (connected(r)) count++;
+        tab.querySelector("b").textContent = status(r);
+        tab.classList.toggle("live", connected(r));
+        tab.classList.toggle("receiving", connected(r) && r.busy === true);
+        tab.setAttribute("aria-pressed", String(active === key));
+    }
+    el("count").textContent = online ? count + " / " + radios.size + " connected" : "Reconnecting";
+    el("connection").classList.toggle("live", count > 0);
+}
+
+// Seven-segment figures represent the daemon's observed number, never an LCD query.
+const segments = [
+    "M6 1H42L37 6H11Z", "M43 2L38 7V34L43 39Z", "M43 41L38 46V73L43 78Z",
+    "M6 79H42L37 74H11Z", "M5 41L10 46V73L5 78Z", "M5 2L10 7V34L5 39Z",
+    "M6 40L11 37H37L42 40L37 43H11Z"
+];
+const masks = [63,6,91,79,102,109,125,7,127,111];
+function figures(number, unit) {
+    const text = number == null ? "--" : String(number).padStart(unit === "GROUP" ? 2 : 3, "0");
+    el("unit").textContent = unit;
+    el("digits").setAttribute("aria-label", number == null ? "No number reported" : unit + " " + number);
+    if (text === lastNumber) return;
+    lastNumber = text;
+    el("digits").replaceChildren();
+    for (const digit of text) {
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "3 0 42 80");
+        const mask = digit === "-" ? 64 : masks[Number(digit)];
+        segments.forEach((points, i) => {
+            const path = document.createElementNS(svg.namespaceURI, "path");
+            path.setAttribute("d", points);
+            if (!(mask & (1 << i))) path.classList.add("ghost");
+            svg.append(path);
+        });
+        el("digits").append(svg);
+    }
+}
+
+function historyRows(r, enabled) {
+    const filter = el("filter").value;
+    const entries = r.history.slice().reverse().filter(e => !filter || e.channel?.mode === filter);
+    const key = [active, online, enabled, filter, entries.length, entries[0]?.id].join("/");
+    if (key === previousLog) return;
+    previousLog = key;
+    el("events").replaceChildren();
+    el("empty").hidden = entries.length > 0;
+    el("empty").textContent = !online ? "Waiting for connection" : filter ? "No matching channel changes" :
+        "No recent channel reports for " + r.name;
+    for (const item of entries) {
+        const c = item.channel;
+        const row = el("events").insertRow();
+        const when = new Date(item.timestamp);
+        const stamp = row.insertCell();
+        stamp.textContent = clock.format(when);
+        stamp.title = day.format(when) + " AWST";
+        const label = document.createElement("span");
+        label.className = "badge " + c.mode;
+        const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        const use = document.createElementNS(icon.namespaceURI, "use");
+        use.setAttribute("href", "#" + ({scanning:"scan", captured:"wave", selected:"target"}[c.mode] || "clock"));
+        icon.append(use);
+        label.append(icon, modes[c.mode] || "Unknown");
+        row.insertCell().append(label);
+        for (const value of [c.channel, c.zone, c.group]) {
+            const cell = row.insertCell();
+            cell.textContent = value ?? "—";
+            if (value == null) cell.className = "missing";
+        }
+        const action = row.insertCell();
+        if (enabled && c.channel != null) {
+            const button = document.createElement("button");
+            button.className = "load";
+            button.title = "Load channel " + c.channel + " into the selector";
+            button.setAttribute("aria-label", button.title);
+            button.innerHTML = '<svg><use href="#pick"/></svg>';
+            button.addEventListener("click", () => {
+                el("number").value = c.channel;
+                el("area").value = c.zone ?? "";
+                el("number").focus();
+                draw();
+            });
+            action.append(button);
+        }
+    }
+}
+
+function draw() {
+    drawTabs();
+    const r = radios.get(active);
+    if (!r) return;
+    const available = connected(r) && !pending.has(active);
+    const control = available && r.control;
+    const c = (connected(r) || replay(r)) ? r.channel : null;
+    const receiver = r.capabilities.receiver_activity === "enabled" || r.busy != null;
+    el("model").textContent = r.model;
+    el("name").textContent = r.name;
+    el("display").classList.toggle("offline", !connected(r));
+    el("receiver").textContent = replay(r) ? "REPLAY" : !connected(r) ? "NO LINK" :
+        !receiver ? "DATA" : r.busy == null ? "RX —" : r.busy ? "RX BUSY" : "RX IDLE";
+    el("receiver").classList.toggle("busy", connected(r) && r.busy === true);
+    el("mode").textContent = !connected(r) && !replay(r) ? status(r) : modes[c?.mode] || configured(r);
+    el("zone").textContent = c?.zone != null ? "ZONE " + String(c.zone).padStart(2, "0") : "";
+    figures(c?.mode === "scanning" ? c.group : c?.channel, !c ? "" : scan(r) ? "GROUP" : "CH");
+    el("channel").disabled = !(available && r.query);
+    el("holdChannel").disabled = !(control && c?.mode === "captured" && c.channel != null);
+    el("resume").disabled = !(control && r.scan) ||
+        (scan(r) && c?.zone === r.scan?.zone && c?.group === r.scan?.group);
+    el("resume").title = r.scan ? "Scan zone " + r.scan.zone + ", group " + r.scan.group : "No scan target configured";
+    el("number").disabled = !control;
+    el("zoneField").hidden = r.model !== "TM8200";
+    el("area").disabled = !control || el("zoneField").hidden;
+    el("select").disabled = !control || !el("number").validity.valid || !el("area").validity.valid;
+    el("access").textContent = !online ? "Connection lost · controls locked" :
+        replay(r) ? "Replay · read only" : !r.connected ? "Waiting for " + r.name :
+        !r.control ? "Monitor only" : r.scan ? "Scan target · Zone " + r.scan.zone + " / Group " + r.scan.group :
+        "Control enabled · No scan target";
+    historyRows(r, control);
+}
+
+function message(text, error = false) {
+    clearTimeout(noticeTimer);
+    el("notice").textContent = text;
+    el("notice").classList.toggle("error", error);
+}
+function choose(id) {
+    active = id;
+    window.history.replaceState(null, "", "#" + id);
+    el("tune").reset();
+    el("filter").value = "";
+    message(pending.has(id) ? "Waiting for radio…" : "");
+    draw();
+}
+async function send(action, args = {}) {
+    const key = active, r = radios.get(key);
+    if (!connected(r) || pending.has(key)) return;
+    pending.add(key);
+    message("Waiting for radio…");
+    draw();
+    try {
+        const response = await fetch("/command/" + key + "/" + action, {
+            method: "POST", headers: {"Content-Type":"application/json", "X-Tait-Radio":key},
+            body: JSON.stringify({session:r.session, args, capture:action === "hold" ? r.channel : undefined}),
+            signal: AbortSignal.timeout(30000), redirect:"error"
+        });
+        const data = await response.json();
+        if (key !== active) return;
+        if (!response.ok) {
+            message(typeof data.detail === "string" ? data.detail : "Command failed. Check current channel.", true);
+            return;
+        }
+        if (action === "select") el("tune").reset();
+        const c = data.channel;
+        const text = c?.mode === "scanning" ? "Scanning group " + (c.group ?? "—") :
+            c?.channel != null ? modes[c.mode] + " channel " + c.channel : "Channel unknown";
+        message(text + (c?.zone != null ? " · Zone " + c.zone : ""));
+        noticeTimer = setTimeout(() => message(""), 7000);
+    } catch {
+        if (key === active) message("Reply lost. Check the channel before retrying.", true);
+    } finally {
+        pending.delete(key);
+        draw();
+    }
+}
+el("channel").onclick = () => send("channel");
+el("holdChannel").onclick = () => send("hold");
+el("resume").onclick = () => send("resume");
+el("filter").onchange = draw;
+el("tune").oninput = draw;
+el("tune").onsubmit = event => {
+    event.preventDefault();
+    if (el("select").disabled) return;
+    const args = {channel:Number(el("number").value)};
+    if (!el("area").disabled && el("area").value !== "") args.zone = Number(el("area").value);
+    send("select", args);
+};
+function connect() {
+    feed = new EventSource("/events");
+    watchdog = setTimeout(lost, 18000);
+    feed.onmessage = event => {
+        clearTimeout(watchdog);
+        watchdog = setTimeout(lost, 18000);
+        if (!online) {
+            radios.clear();
+            tabs.clear();
+            el("radios").replaceChildren();
+            previousLog = null;
+        }
+        online = true;
+        for (const item of JSON.parse(event.data).radios) {
+            const old = radios.get(item.radio);
+            if (!item.history) item.history = old?.history || [];
+            if (active === item.radio && old && (old.session !== item.session || !item.connected)) {
+                el("tune").reset();
+                message("");
+            }
+            radios.set(item.radio, item);
+        }
+        if (!radios.has(active)) {
+            const saved = location.hash.slice(1);
+            const list = [...radios.values()];
+            choose(radios.has(saved) ? saved : (list.find(r => r.preferred) ||
+                list.find(r => r.model === "TM8200") || list[0]).radio);
+        } else draw();
+    };
+    feed.onerror = lost;
+}
+function lost() {
+    clearTimeout(watchdog);
+    feed.close();
+    online = false;
+    el("tune").reset();
+    message("");
+    draw();
+    setTimeout(connect, 2000);
+}
+connect();
