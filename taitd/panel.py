@@ -4,12 +4,14 @@ import argparse
 import asyncio
 import http.client
 import json
+import os
+import sqlite3
 import re
 import threading
 import time
 import tomllib
 from collections import deque
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager, closing, suppress
 from datetime import datetime
 from pathlib import Path
 
@@ -55,15 +57,56 @@ def request_json(port, endpoint, radio_id=None, data=None):
             return response.status, json.load(response)
 
 
-def activity_intervals(events, start, end):
-    """Build clipped receiver intervals from ordered, observed transitions.
+class ReceiverState:
+    """Attribution shared by the live graph and durable utilisation."""
+    def __init__(self):
+        self.busy = self.channel = self.pending = None
 
-    A captured channel is usable only after a fresh capture event. Never
-    carry a captured channel across an idle transition into the next burst.
-    """
-    busy = None
-    channel = None
-    pending = None
+    def observe(self, item):
+        _, kind, observed, c, live = item
+        if not live:
+            self.busy = self.channel = self.pending = None
+            return
+        mode = (c or {}).get("mode")
+        label = ({"number": c["channel"], "zone": c.get("zone")}
+                 if mode in ("selected", "captured", "temporary") and c.get("channel") is not None
+                 else None)
+        if kind.startswith("channel."):
+            if mode == "captured":
+                self.pending = label if self.busy is not True else None
+                if self.busy is True:
+                    self.channel = label
+            else:
+                self.pending = None
+                if self.busy is True:
+                    self.channel = label
+            if self.busy is None and observed is not None:
+                self.busy = observed
+                if self.busy is True:
+                    self.channel = label
+                    self.pending = None
+        elif kind == "receiver.busy":
+            self.busy = True
+            self.channel = (label if mode in ("selected", "temporary") else
+                            self.pending if mode == "captured" else None)
+            self.pending = None
+        elif kind.startswith("radio."):
+            if observed != self.busy:
+                self.busy = observed
+                self.channel = label if self.busy is True and mode in ("selected", "temporary") else None
+                self.pending = None
+        elif kind == "receiver.idle":
+            self.busy = False
+            self.channel = self.pending = None
+
+    def value(self):
+        return ("busy", self.channel) if self.busy is True else (
+            "idle" if self.busy is False else "unknown", None)
+
+
+def activity_intervals(events, start, end):
+    """Build clipped receiver intervals from ordered observed transitions."""
+    receiver = ReceiverState()
     cursor = start
     result = []
 
@@ -71,63 +114,146 @@ def activity_intervals(events, start, end):
         nonlocal cursor
         until = max(cursor, min(end, until))
         if until > cursor:
-            label = channel if busy is True else None
-            state = "busy" if busy is True else "idle" if busy is False else "unknown"
-            entry = {"start": cursor, "end": until, "state": state, "channel": label}
-            if result and result[-1]["state"] == state and result[-1]["channel"] == label:
+            state, channel = receiver.value()
+            entry = {"start": cursor, "end": until, "state": state, "channel": channel}
+            if result and result[-1]["state"] == state and result[-1]["channel"] == channel:
                 result[-1]["end"] = until
             else:
                 result.append(entry)
         cursor = until
 
     for item in events:
-        stamp, kind, observed, c, live = item
-        if stamp > end:
+        if item[0] > end:
             break
-        emit(stamp)
-        if not live:
-            busy = channel = pending = None
-            continue
-        mode = (c or {}).get("mode")
-        label = ({"number": c["channel"], "zone": c.get("zone")}
-                 if mode in ("selected", "captured", "temporary") and c.get("channel") is not None
-                 else None)
-        if kind.startswith("channel."):
-            if mode == "captured":
-                pending = label if busy is not True else None
-                if busy is True:
-                    channel = label
-            else:
-                pending = None
-                if busy is True:
-                    channel = label
-            if busy is None and observed is not None:
-                busy = observed
-                if busy is True:
-                    channel = label
-                    pending = None
-        elif kind == "receiver.busy":
-            busy = True
-            channel = label if mode in ("selected", "temporary") else pending if mode == "captured" else None
-            pending = None
-        elif kind == "receiver.idle":
-            busy = False
-            channel = pending = None
-        elif kind.startswith("radio."):
-            if observed != busy:
-                busy = observed
-                channel = label if busy is True and mode in ("selected", "temporary") else None
-                pending = None
+        emit(item[0])
+        receiver.observe(item)
     emit(end)
     return result
+
+
+class ActivityArchive:
+    """SQLite interval archive. Caller holds the ReceiverActivity lock.
+
+    Only known intervals are stored. Adjacent checkpoint pieces of the
+    same segment are extended in place, not counted as additional RXs.
+    """
+    def __init__(self, path=None):
+        self.db = sqlite3.connect(str(path) if path else ":memory:", check_same_thread=False)
+        if path:
+            self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS intervals (
+                id INTEGER PRIMARY KEY, start REAL NOT NULL, end REAL NOT NULL,
+                busy INTEGER NOT NULL, zone INTEGER, channel INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS interval_end ON intervals(end);
+        """)
+        self.receiver = ReceiverState()
+        self.cursor = None
+        self.row = None
+
+    def advance(self, stamp):
+        if self.cursor is None:
+            self.cursor = stamp
+            return
+        if stamp <= self.cursor:
+            return
+        state, channel = self.receiver.value()
+        if state != "unknown":
+            with self.db:
+                if self.row is None:
+                    self.row = self.db.execute(
+                        "INSERT INTO intervals(start,end,busy,zone,channel) VALUES (?,?,?,?,?)",
+                        (self.cursor, stamp, state == "busy", (channel or {}).get("zone"),
+                         (channel or {}).get("number"))).lastrowid
+                else:
+                    self.db.execute("UPDATE intervals SET end=? WHERE id=?", (stamp, self.row))
+        self.cursor = stamp
+
+    def observe(self, item):
+        stamp = item[0]
+        # A delayed transition can arrive just after a periodic checkpoint.
+        # Trim the last persisted interval to the observation time, where
+        # possible, instead of assigning it to the old state.
+        before = self.receiver.value()
+        self.receiver.observe(item)
+        after = self.receiver.value()
+        if before == after:
+            return
+        new_receiver = self.receiver
+        # advance with the *previous* state, then switch to the new one
+        self.receiver = ReceiverState()
+        self.receiver.busy = {"busy": True, "idle": False, "unknown": None}[before[0]]
+        self.receiver.channel = before[1]
+        if self.cursor is not None and stamp < self.cursor and self.row is not None:
+            with self.db:
+                self.db.execute("UPDATE intervals SET end=MAX(start,?) WHERE id=?", (stamp, self.row))
+                self.db.execute("DELETE FROM intervals WHERE id=? AND end<=start", (self.row,))
+            self.cursor = stamp
+        self.advance(stamp)
+        self.receiver = new_receiver
+        self.row = None
+
+    def reset(self, history, snapshot):
+        # Never bridge an unobserved outage or replay already archived
+        # events. Only a new archive can seed from daemon history.
+        existing = self.db.execute("SELECT 1 FROM intervals LIMIT 1").fetchone()
+        self.receiver = ReceiverState()
+        self.cursor = self.row = None
+        if not existing:
+            for item in history:
+                self.observe(item)
+        self.observe(snapshot)
+
+    def summary(self, days, end):
+        start = end - days * 86400 if days else 0
+        # The checkpoint worker persists open intervals every 30 seconds.
+        # Include their live tail in the response without writing on GET.
+        known, busy = self.db.execute(
+            """SELECT COALESCE(SUM(MIN(end,?)-MAX(start,?)),0),
+                      COALESCE(SUM(CASE WHEN busy THEN MIN(end,?)-MAX(start,?) ELSE 0 END),0)
+               FROM intervals WHERE end>? AND start<?""",
+            (end,start,end,start,start,end)).fetchone()
+        rows = {}
+        for zone, channel, seconds, count, last in self.db.execute(
+            """SELECT zone,channel,SUM(MIN(end,?)-MAX(start,?)),COUNT(*),MAX(MIN(end,?))
+               FROM intervals WHERE busy=1 AND end>? AND start<? GROUP BY zone,channel""",
+            (end,start,end,start,end)):
+            rows[(zone,channel)] = {"zone":zone,"channel":channel,"seconds":seconds,
+                                    "segments":count,"last_rx":last}
+        for zone, channel, last in self.db.execute(
+            "SELECT zone,channel,MAX(end) FROM intervals WHERE busy=1 GROUP BY zone,channel"):
+            row = rows.setdefault((zone,channel), {"zone":zone,"channel":channel,"seconds":0,
+                                                    "segments":0,"last_rx":None})
+            row["last_rx"] = last
+        state, label = self.receiver.value()
+        if self.cursor is not None and state != "unknown":
+            tail = max(0, end-max(start,self.cursor))
+            known += tail
+            if state == "busy":
+                busy += tail
+                key = ((label or {}).get("zone"), (label or {}).get("number"))
+                row = rows.setdefault(key, {"zone":key[0],"channel":key[1],"seconds":0,
+                                             "segments":0,"last_rx":None})
+                row["seconds"] += tail
+                if tail and (self.row is None or not row["segments"]):
+                    row["segments"] += 1
+                row["last_rx"] = end
+        earliest = self.db.execute("SELECT MIN(start) FROM intervals").fetchone()[0]
+        if earliest is None:
+            earliest = self.cursor
+        return {"start": max(start,earliest) if earliest is not None else None, "end":end,
+                "known_seconds":known,"busy_seconds":busy,
+                "channels":sorted(rows.values(),key=lambda r:(-r["seconds"],-(r["last_rx"] or 0)))}
 
 
 class ReceiverActivity:
     """Panel-owned, bounded history, independent of browser connections."""
 
-    def __init__(self):
+    def __init__(self, path=None):
         self.lock = threading.Lock()
         self.events = deque(maxlen=ACTIVITY_LIMIT)
+        self.archive = ActivityArchive(path)
 
     @staticmethod
     def record(item):
@@ -140,10 +266,12 @@ class ReceiverActivity:
             self.events.clear()
             self.events.extend(self.record(item) for item in history)
             self.events.append(self.record(snapshot))
+            self.archive.reset(list(self.events)[:-1], self.events[-1])
 
     def append(self, item):
         with self.lock:
             self.events.append(self.record(item))
+            self.archive.observe(self.events[-1])
             cutoff = self.events[-1][0] - 3600
             while len(self.events) > 1 and self.events[1][0] < cutoff:
                 self.events.popleft()
@@ -152,6 +280,16 @@ class ReceiverActivity:
         with self.lock:
             if self.events and self.events[-1][4]:
                 self.events.append((time.time(), "radio.offline", None, None, False))
+                self.archive.observe(self.events[-1])
+
+    def checkpoint(self):
+        with self.lock:
+            if self.archive.receiver.value()[0] != "unknown":
+                self.archive.advance(time.time())
+
+    def summary(self, days):
+        with self.lock:
+            return self.archive.summary(days, time.time())
 
     def view(self, minutes, end=None):
         end = time.time() if end is None else end
@@ -168,7 +306,7 @@ class ReceiverActivity:
 class Station:
     """One subscriber per daemon, shared by all browser sessions."""
 
-    def __init__(self, key, radio):
+    def __init__(self, key, radio, state_dir=None):
         self.key = key
         self.radio = radio
         self.stop = threading.Event()
@@ -176,7 +314,7 @@ class Station:
         self.info = {"radio": key, "name": radio.name, "model": radio.model,
                      "capabilities": radio.capabilities, "preferred": radio.allow_control}
         self.state = self.offline("connecting")
-        self.activity = ReceiverActivity()
+        self.activity = ReceiverActivity(state_dir / (key + '.sqlite3') if state_dir else None)
 
     def offline(self, phase):
         return dict(self.info, phase=phase, connected=False, channel=None, busy=None,
@@ -186,6 +324,8 @@ class Station:
         while not self.stop.is_set():
             try:
                 self.listen()
+                self.activity.offline()
+                self.state = self.offline("offline")
             except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
                 self.activity.offline()
                 if self.state["phase"] != "offline":
@@ -308,18 +448,31 @@ async def stream(stations):
         await asyncio.sleep(0.1)
 
 
-def create_app(radios):
-    stations = {key: Station(key, radio) for key, radio in radios.items()}
+def create_app(radios, state_dir=None):
+    if state_dir is not None:
+        state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    stations = {key: Station(key, radio, state_dir) for key, radio in radios.items()}
+
+    async def checkpoint():
+        while True:
+            await asyncio.sleep(30)
+            for station in stations.values():
+                await asyncio.to_thread(station.activity.checkpoint)
 
     @asynccontextmanager
     async def lifespan(app):
         for station in stations.values():
             threading.Thread(target=station.run, daemon=True, name=station.key).start()
+        task = asyncio.create_task(checkpoint())
         try:
             yield
         finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
             for station in stations.values():
                 station.stop.set()
+                station.activity.offline()
 
     app = FastAPI(lifespan=lifespan, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
@@ -356,6 +509,14 @@ def create_app(radios):
             raise HTTPException(422, "Choose 1, 5, 15 or 60 minutes")
         return stations[key].activity.view(minutes)
 
+    @app.get("/utilisation/{key}")
+    def utilisation(key: str, days: int = 7):
+        if key not in stations:
+            raise HTTPException(404, "Unknown radio")
+        if days not in (0, 1, 7, 30):
+            raise HTTPException(422, "Choose 1, 7, 30 days or 0 for all recorded")
+        return stations[key].activity.summary(days)
+
     @app.post("/command/{key}/{action}")
     def command(key: str, action: str, body: dict, request: Request):
         if (request.headers.get("origin") != "http://" + request.headers["host"]
@@ -372,6 +533,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path("/etc/tait/radios.toml"))
     parser.add_argument("--port", type=int, default=8210)
+    parser.add_argument("--state-dir", type=Path, default=os.environ.get("STATE_DIRECTORY"))
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("Invalid panel port")
@@ -379,7 +541,7 @@ def main():
         radios = load_radios(args.config, args.port)
     except (TypeError, ValueError, OSError) as exc:
         parser.error(str(exc))
-    uvicorn.run(create_app(radios), host="127.0.0.1", port=args.port, proxy_headers=False,
+    uvicorn.run(create_app(radios, args.state_dir), host="127.0.0.1", port=args.port, proxy_headers=False,
                 timeout_graceful_shutdown=2, access_log=False)
 
 
