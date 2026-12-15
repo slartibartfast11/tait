@@ -240,6 +240,77 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(status["channel"], result["channel"])
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux serial service")
+    def test_rssi_watch_preserves_gps_and_carrier(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        config = self.directory / "rssi.toml"
+        config.write_text(f'[radio1]\nname="6AR"\nmodel="TM8100"\ndevice="{os.ttyname(slave)}"\n'
+                          f'port={self.port}\nallow_queries=true\ncapabilities={{position="enabled"}}\n')
+        self.start("radio1", "--live", config=config)
+        self.wait_for("health", "connected", True)
+        gps = bytes.fromhex("80 00 12 81 82 83 93 1b 99 19 b1 68 21 40 95 00 73")
+        cmd = [sys.executable, "-m", "taitd.ctl", "radio1", "rssi-watch", "--config", config,
+               "--json", "--trace", "--interval", "250"]
+        with subprocess.Popen(cmd + ["--count", "2"], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, cwd=ROOT, text=True) as proc:
+            try:
+                for data in (b".p0205C9\r" + gps + b"\r", b".p0206C8\r"):
+                    self.assertTrue(select.select([master], [], [], 3)[0])
+                    self.assertEqual(os.read(master, 256), b"q0450645C\r")
+                    os.write(master, data + b".j07064-784C5\r.")
+                out, err = proc.communicate(timeout=6)
+                self.assertEqual(proc.returncode, 0, err)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        samples = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual([s["busy"] for s in samples], [True, False])
+        self.assertEqual(samples[0]["rssi_db"], -78.4)
+        self.assertEqual(samples[1]["trace"][-1]["rx"], "j07064-784C5")
+        self.assertTrue(self.request("health")[1]["last_position_at"])
+        self.assertFalse(select.select([master], [], [], 0.3)[0])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux serial service")
+    def test_background_rssi_archives_reception(self):
+        from contextlib import closing
+        from taitd.panel import ActivityArchive
+
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        config = self.directory / "rssi.toml"
+        config.write_text(f'[radio1]\nname="6AR"\nmodel="TM8100"\ndevice="{os.ttyname(slave)}"\n'
+                          f'port={self.port}\nallow_queries=true\nrssi_busy_ms=250\n')
+        self.start("radio1", "--live", config=config)
+        self.wait_for("health", "connected", True)
+        self.assertFalse(select.select([master], [], [], 0.1)[0])
+        os.write(master, b".p04210762\r.p0205C9\r")
+        for _ in range(2):
+            self.assertTrue(select.select([master], [], [], 2)[0])
+            self.assertEqual(os.read(master, 128), b"q0450645C\r")
+            os.write(master, b".j07064-784C5\r")
+        self.wait_for("status", "rssi_dbm", -78.4)
+        # Wait for the second sample to reach the stream before ending reception.
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            if len(self.request("events/recent?types=signal.rssi")[1]) >= 2:
+                break
+            time.sleep(0.01)
+        os.write(master, b".p0206C8\r")
+        self.wait_for("status", "busy", False)
+        reports = self.request("events/recent?types=receiver.reception")[1]
+        self.assertEqual(len(reports), 1)
+        path = self.directory / "archive.sqlite3"
+        archive = ActivityArchive(path)
+        with closing(archive.db):
+            archive.record_reception(reports[0])
+        archive = ActivityArchive(path)
+        with closing(archive.db):
+            row, = archive.recent_receptions(0, 4000000000)
+        self.assertEqual((row["channel"], row["samples"], row["average_dbm"]), (7, 2, -78.4))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux serial service")
     def test_cli_to_radio_with_interleaved_progress(self):
         master, slave = os.openpty()
         self.addCleanup(os.close, master)

@@ -19,7 +19,7 @@ from urllib.parse import urljoin
 from fastapi import HTTPException
 
 from taitd.metadata import snapshots
-from taitd.panel import ActivityArchive, ReceiverActivity, Station, activity_intervals, load_radios, stream
+from taitd.panel import ActivityArchive, ReceiverActivity, SimocoPanelRadio, Station, activity_intervals, load_radios, stream
 from taitd.reader import Radio
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -105,6 +105,56 @@ class PanelTests(unittest.TestCase):
             self.assertIsNone(result["channels"][1]["channel"])
             b.db.close()
 
+    def test_reception_archive_migration_dedup_and_weighting(self):
+        def event(identity, values, complete=True, channel=155):
+            return {"id":identity,"source":"serial","event":"receiver.reception",
+                    "timestamp":"2026-12-16T00:00:02+00:00","connected":True,
+                    "channel":{"mode":"captured","channel":channel,"zone":None},"busy":True,
+                    "reception":{"start":"2026-12-16T00:00:01+00:00",
+                    "end":"2026-12-16T00:00:02+00:00","channel":{"channel":channel,"zone":None},
+                    "initial_dbm":values[0],"min_dbm":min(values),"peak_dbm":max(values),
+                    "sum_dbm":sum(values),"samples":len(values),"complete":complete,
+                    "reason":"idle" if complete else "link_lost"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rx.sqlite3"
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("CREATE TABLE intervals (id INTEGER PRIMARY KEY,start REAL NOT NULL,end REAL NOT NULL,busy INTEGER NOT NULL,zone INTEGER,channel INTEGER)")
+                db.execute("INSERT INTO intervals VALUES (1,1765843200,1765843201,1,NULL,155)")
+                db.commit()
+            activity = ReceiverActivity(path)
+            first = event("one:1", [-90,-80])
+            second = event("one:2", [-100])
+            partial = event("one:3", [-50], False)
+            for item in (first,second,partial,first):
+                activity.append(item)
+            activity.close()
+            archive = ActivityArchive(path)
+            try:
+                rows = archive.recent_receptions(0, 2000000000)
+                self.assertEqual(len(rows), 3)
+                result = archive.summary(0, 2000000000)
+                row = next(r for r in result["channels"] if r["channel"] == 155)
+                self.assertEqual(row["average_rssi_dbm"], -90)
+                self.assertEqual(row["rssi_samples"], 3)
+                self.assertEqual(row["peak_rssi_dbm"], -80)
+                self.assertEqual(row["seconds"], 1)
+            finally:
+                archive.db.close()
+
+    def test_rssi_backfill_is_independent_of_existing_airtime(self):
+        history = ReceiverActivity()
+        self.addCleanup(history.close)
+        history.archive.db.execute("INSERT INTO intervals(start,end,busy) VALUES (1,2,0)")
+        item = {"id":"one:1","source":"serial","connected":True,"busy":True,
+                "event":"receiver.reception","timestamp":"2026-12-16T00:00:02+00:00",
+                "reception":{"start":"2026-12-16T00:00:01+00:00","end":"2026-12-16T00:00:02+00:00",
+                "channel":{"channel":155,"zone":None},"initial_dbm":-90,"min_dbm":-90,
+                "peak_dbm":-90,"sum_dbm":-90,"samples":1,"complete":True,"reason":"idle"}}
+        snapshot = dict(item, id="one:2",event="radio.snapshot",busy=False)
+        history.reset([item], snapshot)
+        history.reset([item], snapshot)
+        self.assertEqual(len(history.archive.recent_receptions(0,2000000000)),1)
+
     def test_panel_urls_support_reverse_proxy_prefix(self):
         assets = ROOT / "taitd" / "panel_assets"
         html = (assets / "index.html").read_text()
@@ -115,7 +165,7 @@ class PanelTests(unittest.TestCase):
         urls += re.findall(r'\b(?:fetch|EventSource)\(\s*"([^"]+)"', js)
         self.assertCountEqual(urls, [
             "./assets/panel.css", "./assets/panel.js", "./events",
-            "./command/", "./activity/", "./utilisation/",
+            "./command/", "./activity/", "./utilisation/", "./diagnostics/",
         ])
         for prefix in ("/", "/tait/", "/nested/radios/"):
             page = "https://radio.example.invalid" + prefix
@@ -132,6 +182,39 @@ class PanelTests(unittest.TestCase):
         self.assertFalse(any(r.allow_control for r in radios.values()))
         with self.assertRaises(ValueError):
             load_radios(path, 8213)
+
+    def test_simoco_panel_only_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "radios.toml"
+            path.write_text('[simoco]\nname="UHF Omni"\nmodel="SRM9000"\nport=8215\n'
+                            'allow_volume_control=true\ncapabilities={receiver_activity="enabled"}\n')
+            radio = load_radios(path, 8210)["simoco"]
+            self.assertIsInstance(radio, SimocoPanelRadio)
+            self.assertTrue(radio.allow_volume_control)
+            with self.assertRaises(ValueError):
+                load_radios(path, 8215)
+            with self.assertRaises((TypeError, ValueError)):
+                Radio.load(path, "simoco")
+
+    @patch("taitd.panel.request_json")
+    def test_simoco_volume_command(self, send):
+        station = Station("simoco", SimocoPanelRadio("UHF Omni", "SRM9000", 8215, {}, True))
+        self.addCleanup(station.activity.close)
+        station.state.update(connected=True, session="one", volume_control=True)
+        send.return_value = 200, {"radio":"simoco", "action":"volume", "volume":20, "verified":True}
+        station.command("volume", {"session":"one", "args":{"volume":20}})
+        send.assert_called_once_with(8215, "control/volume", "simoco", {"volume":20})
+        send.reset_mock()
+        for volume in (True, 32, -1, "20"):
+            with self.assertRaises(HTTPException):
+                station.command("volume", {"session":"one", "args":{"volume":volume}})
+        for action in ("select", "channel", "resume"):
+            with self.assertRaises(HTTPException):
+                station.command(action, {"session":"one", "args":{}})
+        station.state["volume_control"] = False
+        with self.assertRaises(HTTPException):
+            station.command("volume", {"session":"one", "args":{"volume":20}})
+        send.assert_not_called()
 
     @patch("taitd.panel.request_json")
     def test_policy_and_stale_capture(self, send):

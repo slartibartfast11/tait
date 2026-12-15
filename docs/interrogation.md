@@ -1,11 +1,10 @@
 # Read-only radio interrogation
 
-The daemon remains the sole owner of the serial port. It sends nothing on
-startup, reconnect, SSE subscriptions or GET requests. Each accepted query
-POST sends one fixed CCDI command. [Channel control](control.md) has
-separate endpoints and requires an additional opt-in. No background probes,
-automatic retries, programmable keys, PTT or arbitrary command interface
-are provided.
+The daemon owns the serial port. Each accepted query POST sends a fixed
+CCDI command. [Channel control](control.md) has separate endpoints and
+requires an additional opt-in. Automatic RSSI sampling requires a configured
+interval on a live radio. SSE subscriptions and GET requests use cached
+state and event history.
 
 ## Follow channel and receiver activity
 
@@ -89,6 +88,51 @@ refresh objects, so it cannot guarantee an exact visual replica.
 To disable, set both `allow_control` and `allow_queries` to false and restart that instance.
 Replay never writes to a serial device, regardless of configuration.
 
+## TM8100 signal strength diagnostics
+
+Use a live TM8100 in CCDI command mode with `allow_queries = true`.
+Control permission is unnecessary. Start on a fixed channel with regular
+traffic. The console and metadata clients can stay connected throughout.
+
+```bash
+cd /opt/tait
+.venv/bin/python -m taitd.ctl radio1 model --trace
+.venv/bin/python -m taitd.ctl radio1 rssi --trace
+.venv/bin/python -m taitd.ctl radio1 rssi-raw --trace
+.venv/bin/python -m taitd.ctl radio1 temperature --trace
+```
+
+Tait MMA-00038-02 (pp. 30 and 40) lists RSSI from v2.09 and PA temperature
+from v2.10 on TM8100. For a TM8200 bench trial, set `cctm = "enabled"`
+inside the existing radio capabilities table, keep `allow_queries = true`,
+and restart that radio's daemon. The same CLI commands work with its radio
+ID. TM8200 support requires hardware verification. The daemon checks
+the reply checksum and matches the three-digit command in the `j` frame.
+The `raw` RSSI integer is in tenths of a dB. `rssi_db` divides it by ten
+without assuming a dBm reference or a particular averaging window.
+Temperature returns an ordered `values` array. The manual describes degrees
+Celsius and ADC millivolts. The daemon waits up to 400 ms for a second
+value and leaves the readings unlabelled because the frame has no unit tag.
+
+Once the raw query succeeds, sample it for about ten seconds with
+
+```bash
+.venv/bin/python -m taitd.ctl radio1 rssi-watch --interval 250 --count 40
+```
+
+The CLI issues one request at a time, including while idle. The target
+period is 250 ms by default (range 250–60000 ms). A slow reply reduces
+the sample rate. An error stops the watch. Omit `--count` to sample until
+Ctrl+C. Each line shows local time, last known receiver state, scaled
+level, integer result and HTTP round-trip time including queueing.
+An unknown busy state means no receiver report has arrived. Samples
+during scanning cannot establish which channel was measured.
+
+Use `--json` for one JSON object per line with UTC `read_at` and nullable
+`busy`. Add `--trace` to include matching frames. CLI samples are displayed in the terminal. The activity archive uses
+samples from the daemon’s automatic sampler.
+Serial captures include the replies.
+
 ## HTTP and CLI
 
 The CLI uses loopback directly and defaults to /etc/tait/radios.toml.
@@ -107,6 +151,9 @@ It is not a credential.
 | serial | POST /query/serial | Serial number as a string |
 | channel | POST /query/channel | First matching channel observation |
 | display | POST /query/display | Refresh the TM8200 screen cache |
+| rssi | POST /query/rssi | TM8100 averaged RSSI (063) |
+| rssi-raw | POST /query/rssi-raw | TM8100 instantaneous RSSI (064) |
+| temperature | POST /query/temperature | TM8100 PA temperature results (047) |
 | cached-display | GET /display | Last successful screen refresh or null |
 
 ```bash
@@ -176,3 +223,30 @@ reported numbers against the front panel. The observed frame
 `p04210960` is interpreted as channel 9. If the number stays fixed or the
 radio is actually scanning, keep the traces for investigation. A channel
 query timeout alone cannot identify a licence restriction.
+
+## Automatic Tait RSSI sampling
+
+Set these top-level keys inside the radio's TOML section. Both default to
+zero, which disables polling for that receiver state. Nonzero periods
+are in milliseconds and range from 250 to 60000. Set
+`allow_queries = true`. On TM8200, include `cctm = "enabled"` in the
+radio's existing capabilities table.
+
+| Radio | `rssi_idle_ms` | `rssi_busy_ms` |
+|---|---:|---:|
+| radio1, fixed channel | 10000 | 500 |
+| radio2 and radio4, simplex scan | 0 | 500 |
+| radio3, TM8200 scan | 1000 | 250 |
+
+Restart each configured daemon and the panel after editing the file.
+Polling runs only on live radios. It uses command 064 and yields when
+the serial arbiter has other work. If a busy probe times out, sampling
+resumes on the next reception or channel change. The console meter's
+tooltip shows the median of up to 30 idle samples on a fixed channel.
+The rolling median resets on channel changes or disconnect.
+
+The console archives sampled receptions in SQLite under its state
+directory. Each row has the time, channel when known, minimum, maximum,
+mean and sample count. A channel change or disconnection marks a partial
+reception. Channel utilisation means weight complete receptions by
+sample count. Tait values use dB. Simoco values use dBm.

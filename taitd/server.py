@@ -14,8 +14,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .control import control
-from .monitor import Monitor
-from .queries import QueryError
+from .monitor import Monitor, now
+from .queries import CCTM, QueryError
 from .recording import DailyCapture
 from .reader import Radio, open_capture
 
@@ -114,6 +114,9 @@ def create_app(radio_id, radio, *, replay_path=None, capture_path=None, capture_
                 recording = stack.enter_context(open_capture(capture_path))
             task = asyncio.create_task(supervise(monitor, replay_path, recording))
             stack.push_async_callback(cancel_task, task)
+            if (replay_path is None and radio.allow_queries
+                    and (radio.rssi_busy_ms or radio.rssi_idle_ms)):
+                stack.push_async_callback(cancel_task, asyncio.create_task(monitor.sample_rssi()))
             yield
 
     app = FastAPI(title="Tait radio monitor", version="1", lifespan=lifespan,
@@ -143,6 +146,8 @@ def create_app(radio_id, radio, *, replay_path=None, capture_path=None, capture_
             raise HTTPException(409, "Queries are unavailable in replay")
         try:
             result = await monitor.queries.run(name, trace)
+            if name in CCTM:
+                result.update(busy=monitor.state.busy, read_at=now())
         except QueryError as exc:
             body = {"detail": str(exc), "radio": radio_id, "query": name}
             if trace:
@@ -186,7 +191,7 @@ def create_app(radio_id, radio, *, replay_path=None, capture_path=None, capture_
     def parse_filters(types):
         filters = types.split(",") if types else []
         if len(filters) > 16 or any(
-            not re.fullmatch(r"(radio|channel|receiver|position|ani)\.(\*|[a-z_]+)", f) for f in filters
+            not re.fullmatch(r"(radio|channel|receiver|position|ani|signal)\.(\*|[a-z_]+)", f) for f in filters
         ):
             raise HTTPException(400, "Use comma-separated event names or channel.*,receiver.*,radio.*,position.*,ani.*")
         return filters

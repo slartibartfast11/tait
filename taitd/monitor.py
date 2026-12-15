@@ -6,11 +6,12 @@ from collections import deque
 from dataclasses import asdict
 from datetime import datetime, timezone
 from uuid import uuid4
+from statistics import median
 
 from .ccdi import ProgressReader, RadioState
 from .reader import Radio
 from .position import decode
-from .queries import Queries
+from .queries import Queries, QueryError
 
 
 def now():
@@ -35,6 +36,72 @@ class Monitor:
         self.sequence = 0
         self.history = deque(maxlen=history)
         self.changed = asyncio.Event()
+        self.rssi = None
+        self.idle_samples = deque(maxlen=30)
+        self.reception = None
+        self.reception_number = 0
+
+    def finish_reception(self, reason):
+        reception, self.reception = self.reception, None
+        if reception and reception["samples"]:
+            self.publish("receiver.reception", reception=dict(
+                reception, end=now(), complete=reason == "idle", reason=reason))
+
+    def begin_reception(self):
+        self.reception_number += 1
+        channel = self.state.channel
+        self.reception = {
+            "start": now(),
+            "channel": {"zone": channel.zone if channel and channel.channel is not None else None,
+                        "channel": channel.channel if channel else None},
+            "samples": 0, "sum_dbm": 0,
+        }
+
+    async def sample_rssi(self):
+        """Poll through the serial arbiter while the configured interval is active."""
+        clock = asyncio.get_running_loop().time
+        last_context = None
+        due = 0
+        while True:
+            wake = self.changed
+            busy = self.state.busy is True
+            period = self.radio.rssi_busy_ms if busy else self.radio.rssi_idle_ms
+            context = (self.queries.port, busy, self.state.channel, self.reception_number)
+            if context != last_context:
+                last_context, due = context, 0
+            delay = 1
+            if period and self.phase == "connected" and self.queries.available("rssi-raw"):
+                if clock() >= due and not self.queries.depth:
+                    reception = self.reception
+                    started = clock()
+                    try:
+                        result = await self.queries.run("rssi-raw", timeout=0.25)
+                    except QueryError as exc:
+                        due = float("inf") if busy or exc.status == 422 else clock() + 10
+                    else:
+                        due = started + period / 1000
+                        if (context == (self.queries.port, self.state.busy is True,
+                                        self.state.channel, self.reception_number)
+                                and reception is self.reception):
+                            self.rssi = result["rssi_db"]
+                            if (self.state.busy is False and self.state.channel
+                                    and self.state.channel.mode == "selected"):
+                                self.idle_samples.append(self.rssi)
+                            if reception is not None and reception["samples"] < 100000000:
+                                value = self.rssi
+                                if not reception["samples"]:
+                                    reception.update(initial_dbm=value, min_dbm=value, peak_dbm=value)
+                                reception["min_dbm"] = min(reception["min_dbm"], value)
+                                reception["peak_dbm"] = max(reception["peak_dbm"], value)
+                                reception["sum_dbm"] += value
+                                reception["samples"] += 1
+                            self.publish("signal.rssi")
+                    continue
+                delay = min(0.1 if self.queries.depth else 1, max(0.01, due - clock()))
+            try:
+                await asyncio.wait_for(wake.wait(), delay)
+            except asyncio.TimeoutError:
+                pass
 
     def new_reader(self):
         enabled = self.radio.capabilities.get("position") == "enabled"
@@ -57,7 +124,7 @@ class Monitor:
             "source": self.source,
             "capabilities": {
                 key: self.radio.capabilities.get(key, "unknown")
-                for key in ("receiver_activity", "channel_reporting", "display", "position")
+                for key in ("receiver_activity", "channel_reporting", "display", "position", "cctm")
             },
         }
 
@@ -77,6 +144,9 @@ class Monitor:
             "radio": self.radio_id, "source": self.source, "phase": self.phase,
             "connected": self.phase == "connected",
             "id": f"{self.session}:{self.sequence}", **asdict(self.state),
+            **({"rssi_dbm": self.rssi,
+                "idle_rssi_db": median(self.idle_samples) if self.idle_samples else None}
+               if self.radio.rssi_idle_ms or self.radio.rssi_busy_ms else {}),
         }
 
     def publish(self, event, **details):
@@ -91,6 +161,9 @@ class Monitor:
             return
         self.phase, self.error = phase, error
         if phase == "disconnected":
+            self.finish_reception("link_lost")
+            self.rssi = None
+            self.idle_samples.clear()
             self.state = RadioState(self.radio.model)
             self.reader = self.new_reader()
         self.publish("radio." + phase)
@@ -111,6 +184,21 @@ class Monitor:
                     self.last_receiver = self.last_progress
                 else:
                     self.last_channel = self.last_progress
+                    self.idle_samples.clear()
+                if self.radio.rssi_busy_ms:
+                    if event == "receiver.idle":
+                        self.finish_reception("idle")
+                    elif event == "receiver.busy":
+                        self.begin_reception()
+                    elif event.startswith("channel.") and self.state.busy is True:
+                        if self.reception and self.reception["channel"]["channel"] is None and not self.reception["samples"]:
+                            self.reception["channel"] = {
+                                "zone": self.state.channel.zone if self.state.channel.channel is not None else None,
+                                "channel": self.state.channel.channel,
+                            }
+                        else:
+                            self.finish_reception("channel_change")
+                            self.begin_reception()
                 self.publish(event)
         self.rejected += self.reader.rejected - before
 
