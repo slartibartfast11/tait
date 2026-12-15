@@ -57,7 +57,7 @@ class Monitor:
             "source": self.source,
             "capabilities": {
                 key: self.radio.capabilities.get(key, "unknown")
-                for key in ("receiver_activity", "channel_reporting", "display", "position")
+                for key in ("receiver_activity", "channel_reporting", "display", "position", "cctm")
             },
         }
 

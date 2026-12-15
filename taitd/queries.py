@@ -198,8 +198,11 @@ class Queries:
                 reply.future.set_exception(QueryError(502, "Corrupt multi-frame CCDI response"))
 
     def available(self, name):
-        if name in CCTM and self.radio.model != "TM8100":
-            return False
+        if name in CCTM:
+            setting = self.radio.capabilities.get("cctm")
+            if self.radio.model == "TM8200":
+                return setting == "enabled"
+            return setting not in ("disabled", "unsupported")
         if name == "display" and self.radio.model != "TM8200":
             return False
         capability = {"display": "display", "channel": "channel_reporting"}.get(name)

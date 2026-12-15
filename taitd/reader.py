@@ -58,7 +58,7 @@ class Radio:
         if radio.port is not None and (type(radio.port) is not int or not 1 <= radio.port <= 65535):
             raise ValueError("Invalid HTTP port")
         if not isinstance(radio.capabilities, dict) or any(
-            key not in ("receiver_activity", "channel_reporting", "display", "position")
+            key not in ("receiver_activity", "channel_reporting", "display", "position", "cctm")
             or value not in ("enabled", "disabled", "unsupported", "unknown")
             for key, value in radio.capabilities.items()
         ):

@@ -104,7 +104,10 @@ cd /opt/tait
 ```
 
 Tait MMA-00038-02 (pp. 30 and 40) lists RSSI from v2.09 and PA temperature
-from v2.10 on TM8100. The daemon blocks these queries on TM8200. It checks
+from v2.10 on TM8100. For a TM8200 bench trial, set `cctm = "enabled"`
+inside the existing radio capabilities table, keep `allow_queries = true`,
+and restart that radio's daemon. The same CLI commands work with its radio
+ID. TM8200 support requires hardware verification. The daemon checks
 the reply checksum and matches the three-digit command in the `j` frame.
 The `raw` RSSI integer is in tenths of a dB. `rssi_db` divides it by ten
 without assuming a dBm reference or a particular averaging window.

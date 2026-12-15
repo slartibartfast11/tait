@@ -83,6 +83,15 @@ class QueryTests(unittest.IsolatedAsyncioTestCase):
                 await self.q.run(name)
         self.assertTrue(self.port.writes.empty())
 
+    async def test_tm8200_explicit_cctm_opt_in(self):
+        radio = replace(RADIO, capabilities={"cctm": "enabled"})
+        self.monitor = Monitor("radio3", radio)
+        self.q = self.monitor.queries
+        self.q.attach(self.port)
+        task = await self.begin("rssi-raw")
+        self.monitor.feed(b".j07064-784C5\r.")
+        self.assertEqual((await task)["rssi_db"], -78.4)
+
     async def test_average_ignores_unrelated_and_corrupt_frames(self):
         self.use_tm8100()
         task = await self.begin("rssi")
