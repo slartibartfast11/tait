@@ -205,3 +205,127 @@ td.missing{color:#99a0a4}
 .activityLegend{font-size:12px;color:var(--quiet);padding:0 20px 12px;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
 .activityLegend span{display:inline-block;width:12px;height:12px;border-radius:2px;margin-left:5px}
 #activityEmpty{padding:12px 20px;color:var(--quiet)}
+
+/* Physical control-head styling. The channel selector remains a separate
+   web control, and all existing command buttons retain their original IDs. */
+.deck {
+  grid-template-columns:minmax(0,3fr) minmax(185px,1fr);
+  gap:16px;padding:0;background:none;border:0;box-shadow:none;border-radius:0;
+}
+.faceplate {
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(90px,27%);
+  align-items:stretch;gap:16px;padding:18px 19px 20px;
+  border:2px solid #151719;border-radius:24px 19px 19px 24px;
+  background:linear-gradient(120deg,#424447,#2c2e30 55%,#303234);
+  box-shadow:inset 0 2px 1px #ffffff35,inset 0 -3px 1px #151719,
+    inset 0 0 0 4px #ffffff08,0 4px 0 #171a1e,0 12px 16px -9px #181b2080;
+}
+.faceplate .centre {display:flex;flex-direction:column;justify-content:center;min-width:0}
+.faceplate .bezel {
+  padding:9px;border-radius:30px 23px 23px 30px;
+  background:linear-gradient(135deg,#17191b,#090a0b);
+  box-shadow:inset 0 2px 5px #000,0 1px 2px #ffffff38;
+}
+.faceplate .speaker {
+  display:flex;align-items:stretch;gap:9px;padding:0;min-width:0;
+}
+.radioLamps {display:flex;justify-content:center;gap:12px}
+.radioLamp {
+  display:flex;flex-direction:column;align-items:center;gap:3px;
+  font:600 9px var(--mono);color:#d2d3d4;letter-spacing:.3px;
+}
+.radioLamp i {
+  width:10px;height:15px;border-radius:55% 55% 40% 40%;
+  border:1px solid #111;background:#542d2d;
+  box-shadow:inset 0 1px 2px #ffffff20,0 1px 1px #ffffff15;
+}
+.rxLamp i {background:#284b32}
+.scanLamp.lit i {background:#ff4037;box-shadow:0 0 8px #ff433b, inset 0 2px 3px #ffc2ac}
+.rxLamp.lit i {background:#51ef64;box-shadow:0 0 8px #41ed64,inset 0 2px 3px #d1ffbe}
+.faceplate #model {
+  font:600 12px var(--mono);letter-spacing:.3px;text-align:center;
+  color:#d1d2d3;background:#252729;border-radius:5px;padding:3px 1px;
+  box-shadow:inset 0 1px 2px #0007;
+}
+.faceplate .grille {
+  width:100%;min-height:54px;max-height:none;flex:1;
+  border-radius:9px;
+  background:repeating-linear-gradient(to bottom,#17191a 0 4px,#111 4px 5px,
+    #77777745 5px 6px,transparent 6px 11px);
+  mask:none;
+}
+.faceplate .maker {font-size:19px;text-align:center;letter-spacing:-.6px}
+.faceplate .keys {gap:8px;margin:13px 0 0}
+.faceplate .keys button {
+  height:38px;border-radius:15px 15px 12px 12px;color:#17191b;
+  background:linear-gradient(#d7d8d8,#a8abad);
+  border:1px solid #191b1c;box-shadow:inset 0 1px 1px #fff9,0 2px 0 #111;
+}
+.faceplate .keys button:disabled {background:linear-gradient(#777a7d,#5d6063);color:#d7d8d8}
+.faceplate .keys button:active:enabled {transform:translateY(1px);box-shadow:inset 0 2px 4px #0005}
+#tune {
+  padding:15px 16px;background:linear-gradient(135deg,#383c40,#292c30);
+  border:1px solid #202326;border-radius:13px;gap:12px;
+}
+#tune:before {display:none}
+.faceplate .lcd {padding:10px 13px}
+.faceplate .screen {height:86px}
+.faceplate .upper {font-size:12px;letter-spacing:.3px}
+.faceplate .upper strong {font-size:14px}
+.faceplate #receiver {font-size:11px}
+.faceplate #mode {font-size:clamp(15px,2vw,24px);overflow-wrap:anywhere}
+.faceplate #zone,.faceplate #unit {font-size:12px}
+.faceplate #digits svg {height:clamp(37px,5vw,64px)}
+/* TM8110/TM8115-inspired black oval bezel and small green numeric LCD.
+   Status text sits next to the number rather than pretending the radio
+   has an alphanumeric LCD. Never truncate a reported channel number. */
+.faceplate[data-model="TM8100"] .lcd {
+  background:none;color:#d3d5d6;box-shadow:none;
+}
+.faceplate[data-model="TM8100"] .upper {border-color:#ffffff25}
+.faceplate[data-model="TM8100"] .readout {
+  background:linear-gradient(125deg,#a0d45c,#c1df78 55%,#a5c961);
+  color:#263713;border:1px solid #111a08;border-radius:5px;
+  padding:5px 7px;box-shadow:inset 0 1px 6px #354a1c99,0 0 6px #a6e45b33;
+  gap:5px;
+}
+.faceplate[data-model="TM8100"] #receiver.busy {background:none;color:#77f48c;padding:0}
+.faceplate[data-model="TM8100"] #digits {gap:2px}
+/* Alphanumeric head: pale LCD and ordinary upright characters, in the
+   same moulded enclosure with the same two independent status lamps. */
+.faceplate[data-model="TM8200"] .lcd {
+  background:linear-gradient(120deg,#d4dce0,#f1f4f4 55%,#cbd3d6);
+  color:#20272a;box-shadow:inset 0 2px 8px #47545d66;
+}
+.faceplate[data-model="TM8200"] .upper {border-color:#47545d55}
+.faceplate[data-model="TM8200"] #digits {
+  font:700 clamp(34px,5vw,62px)/1 var(--mono);
+  letter-spacing:-.06em;transform:none;padding:0;
+}
+.faceplate[data-model="TM8200"] #receiver.busy {color:#e3ffea;background:#225d35}
+@media(max-width:970px) {
+  .faceplate {gap:11px;padding:16px}
+}
+@media(max-width:760px) {
+  .deck {grid-template-columns:minmax(0,1fr);gap:12px;padding:0}
+  #tune {padding:12px 14px}
+  .faceplate #digits svg {height:52px}
+}
+@media(max-width:540px) {
+  .faceplate {grid-template-columns:minmax(0,1fr) 62px;gap:7px;padding:11px 9px 13px;border-radius:16px}
+  .faceplate .bezel {padding:5px;border-radius:18px}
+  .faceplate .lcd {padding:8px}
+  .faceplate .screen {height:auto;min-height:65px;flex-wrap:wrap;gap:5px}
+  .faceplate .screeninfo {gap:4px}
+  .faceplate #digits svg {height:35px}
+  .faceplate #mode {font-size:15px}
+  .faceplate #zone,.faceplate #unit {font-size:10px}
+  .faceplate .upper strong {font-size:12px}
+  .faceplate #receiver {font-size:10px}
+  .faceplate .keys {gap:4px;margin-top:9px}
+  .faceplate .keys button {height:34px;font-size:11px;gap:3px}
+  .faceplate .keys button svg {width:12px}
+  .faceplate .radioLamps {gap:6px}
+  .faceplate #model {font-size:10px}
+  .faceplate .maker {font-size:15px}
+}

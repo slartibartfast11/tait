@@ -32,11 +32,7 @@
     <span class="subline"><span></span><b></b></span></button>
   </template>
   <section class="deck" aria-label="Radio control head">
-    <div class="speaker" aria-hidden="true">
-      <div class="maker">TAIT</div>
-      <div class="grille"></div>
-      <div id="model">TM8000</div>
-    </div>
+    <div class="faceplate" id="faceplate">
     <div class="centre">
       <div class="bezel">
         <div class="lcd" id="display">
@@ -52,6 +48,16 @@
         <button id="holdChannel" type="button" disabled title="Hold the current scan capture"><svg><use href="#hold"/></svg>Hold</button>
         <button id="resume" type="button" disabled><svg><use href="#scan"/></svg>Scan</button>
       </div>
+    </div>
+    <div class="speaker">
+      <div class="radioLamps">
+        <span id="scanLamp" class="radioLamp scanLamp" role="img" aria-label="Scan inactive"><i></i>SCAN</span>
+        <span id="rxLamp" class="radioLamp rxLamp" role="img" aria-label="RX inactive"><i></i>RX</span>
+      </div>
+      <div id="model">TM8000</div>
+      <div class="grille" aria-hidden="true"></div>
+      <div class="maker" aria-hidden="true">TAIT</div>
+    </div>
     </div>
     <form id="tune" autocomplete="off">
       <div class="formhead"><svg><use href="#target"/></svg>Channel select</div>
