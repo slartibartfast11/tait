@@ -62,6 +62,11 @@ the radio.
 
 ## Returning to a scan group
 
+The live TM8200 trial started in zone 2, scan group 1 (`p0921102000170`).
+Sending `g0602065303` produced `p0921002065364` immediately and the same
+report after a fresh `f03052A0` query. This confirms that `select 653 --zone 2`
+can leave scanning and park on channel 653. The reverse mapping is unverified.
+
 On a TM8200, select the normal scan entry manually and query `channel --trace`
 while scanning between calls. Record the reported zone and group. A
 captured-channel report alone cannot identify its group.
@@ -70,6 +75,13 @@ Tait documents GO_TO_CHANNEL for conventional channels and reports
 scan/vote group IDs separately. A front-panel selector entry does not
 establish that CCDI accepts the same number. The daemon never infers
 a selector from the group, the next channel number or a position on the dial.
+
+To try a candidate number with `select`, be prepared to restore scanning
+manually. Check `channel --trace` afterwards even if `select` reports HTTP
+409. The command expects a single selected channel, so a readback showing
+the desired scan group will fail that check. Conversely, a successful
+`select` with mode `selected` means the radio parked on a channel. If the
+mode is `captured`, wait for scanning to resume before checking the group.
 
 An optional `scan_target` mapping enables an experimental `resume` operation
 for one configured TM8200 group. For example, **only if** selector 42

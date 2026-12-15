@@ -130,6 +130,42 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         await self.expect(b"q010FE\r", b".m0842103.069D\r.")
         self.assertEqual((await other)["model"], "TM8200")
 
+    async def test_tm8200_live_scan_to_selected_trace(self):
+        task = self.start(channel=653, zone=2)
+        await self.expect(READ, SCAN)
+        await self.expect(b"g0602065303\r", PARKED)
+        await self.expect(READ, PARKED)
+        result = await task
+        self.assertEqual(result["before"], {"mode": "scanning", "zone": 2,
+                                            "channel": None, "group": 1})
+        self.assertEqual(result["channel"], {"mode": "selected", "zone": 2,
+                                             "channel": 653, "group": None})
+        self.assertTrue(result["change_sent"])
+        self.assertEqual(result["match"], "observed_target")
+        self.assertEqual(result["trace"], [
+            {"tx": "f03052A0\r"}, {"rx": "p0921102000170"},
+            {"tx": "g0602065303\r"}, {"rx": "p0921002065364"},
+            {"tx": "f03052A0\r"}, {"rx": "p0921002065364"},
+        ])
+        # The readback should not generate a second metadata change.
+        self.assertEqual([event["event"] for event in self.m.recent(["channel.*"])],
+                         ["channel.scanning", "channel.selected"])
+
+    async def test_select_does_not_confuse_scan_group_with_channel(self):
+        # Hypothetical reverse direction. The selector mapping needs a hardware test.
+        task = self.start(channel=1, zone=2)
+        await self.expect(READ, PARKED)
+        await self.expect(b"g0602000110\r", SCAN)
+        await self.expect(READ, SCAN)
+        with self.assertRaises(QueryError) as err:
+            await task
+        self.assertEqual(err.exception.status, 409)
+        self.assertTrue(err.exception.change_attempted)
+        self.assertEqual(err.exception.trace[-1], {"rx": "p0921102000170"})
+        self.assertEqual(self.m.state.channel.mode, "scanning")
+        self.assertEqual(self.m.state.channel.group, 1)
+        self.assertTrue(self.port.writes.empty())
+
     async def test_hold(self):
         self.m.feed(CAPTURE)
         task = self.start("hold")
