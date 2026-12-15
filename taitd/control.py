@@ -46,9 +46,9 @@ async def control(monitor, action, args, trace=False):
         raise QueryError(422, "Unexpected control arguments")
     elif action == "resume":
         scan = radio.scan_target
-        if not scan or radio.model != "TM8200":
-            raise QueryError(409, "Configure a TM8200 scan_target before resuming")
-        packet = goto_frame(scan["selector"], scan["zone"])
+        if not scan:
+            raise QueryError(409, "Configure scan_target before resuming")
+        packet = goto_frame(scan["selector"], scan.get("zone"))
     else:
         capture = monitor.state.channel
         if capture is None or capture.mode != "captured" or capture.channel is None:
@@ -67,7 +67,7 @@ async def control(monitor, action, args, trace=False):
             if not current or current["mode"] not in ("selected", "scanning", "captured"):
                 raise QueryError(409, "Cannot verify current channel state")
             if action == "resume":
-                target = Channel("scanning", scan["zone"], group=scan["group"])
+                target = Channel("scanning", scan.get("zone"), group=scan.get("group"))
             elif action == "hold":
                 if current != asdict(capture):
                     raise QueryError(409, "Scan capture changed before hold")
@@ -78,18 +78,25 @@ async def control(monitor, action, args, trace=False):
             await ready(q, port)
             if monitor.state.channel != Channel(**current):
                 raise QueryError(409, "Radio changed during preflight")
+            def matches(channel):
+                # Short TM8100 scan reports cannot identify the programmed group.
+                if action == "resume" and radio.model == "TM8100":
+                    return channel is not None and channel["mode"] == "scanning"
+                return channel == asdict(target)
+
             observed = current
-            if current != asdict(target):
+            if not matches(current):
                 changed = True
                 await q.transaction(port, "channel", False, history=history, change=packet)
                 await ready(q, port)
                 after = await q.transaction(port, "channel", False, history=history)
                 observed = after["channel"]
-                if observed != asdict(target) or monitor.state.channel != target:
+                if not matches(observed) or monitor.state.channel != Channel(**observed):
                     raise QueryError(409, f"Retune unverified. Expected {asdict(target)}, "
                                           f"observed {observed}. Check current channel.")
             result = {"before": current, "channel": observed, "change_sent": changed,
-                      "match": "observed_target"}
+                      "match": ("observed_scan_mode" if action == "resume" and radio.model == "TM8100"
+                                else "observed_target")}
             if trace:
                 result["trace"] = history
             return result

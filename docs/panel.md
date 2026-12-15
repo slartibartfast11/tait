@@ -55,9 +55,9 @@ They do not authenticate local programs. No public web listener is needed.
 - **Read** requests a fresh channel observation if queries are enabled.
   **Select** changes to the entered channel. A blank TM8200 zone keeps
   the current zone. Selecting a history arrow only fills the form.
-- **Hold** parks on the current captured channel. **Resume** returns to
-  the configured scan group. It is disabled when already scanning that
-  group or when no scan target exists. See [control settings](control.md).
+- **Hold** parks on the current captured channel. **Scan** runs the daemon's
+  `resume` action. It needs a configured scan target and enabled control.
+  It is disabled when already scanning the target (any scan on a TM8100). See [control settings](control.md).
   A failed or lost reply can follow a successful retune. Check the channel
   before trying again.
 - Activity shows up to 30 recent channel changes, newest first, in Perth

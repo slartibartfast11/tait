@@ -41,12 +41,14 @@ class Radio:
             raise ValueError("allow_control requires allow_queries for channel verification")
         scan = radio.scan_target
         if scan is not None:
-            limits = {"zone": 99, "group": 9999, "selector": 9999}
-            if (radio.model != "TM8200" or not isinstance(scan, dict)
+            limits = {"selector": 9999}
+            if radio.model == "TM8200":
+                limits.update(zone=99, group=9999)
+            if (not isinstance(scan, dict)
                     or scan.keys() != limits.keys()
                     or any(type(scan[k]) is not int or not 0 <= scan[k] <= limit
                            for k, limit in limits.items())):
-                raise ValueError("Expected TM8200 scan_target with zone, group and selector")
+                raise ValueError(f"Expected {radio.model} scan_target with {', '.join(limits)}")
         if radio.model not in ("TM8100", "TM8200"):
             raise ValueError(f"Unsupported model {radio.model!r}")
         if type(radio.baud) is not int or radio.baud <= 0:

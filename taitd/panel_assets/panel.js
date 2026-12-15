@@ -144,17 +144,22 @@ function draw() {
     figures(c?.mode === "scanning" ? c.group : c?.channel, !c ? "" : scan(r) ? "GROUP" : "CH");
     el("channel").disabled = !(available && r.query);
     el("holdChannel").disabled = !(control && c?.mode === "captured" && c.channel != null);
-    el("resume").disabled = !(control && r.scan) ||
-        (scan(r) && c?.zone === r.scan?.zone && c?.group === r.scan?.group);
-    el("resume").title = r.scan ? "Scan zone " + r.scan.zone + ", group " + r.scan.group : "No scan target configured";
+    const scanLabel = !r.scan ? "" : r.model === "TM8100" ? "Selector " + r.scan.selector :
+        "Zone " + r.scan.zone + " / Group " + r.scan.group;
+    const scanning = scan(r) && (r.model === "TM8100" ||
+        (c.zone === r.scan?.zone && c.group === r.scan?.group));
+    el("resume").disabled = !control || !r.scan || scanning;
+    el("resume").title = !r.control ? "Control unavailable" : !r.scan ? "Configure scan_target" :
+        scanning ? "Already scanning" : "Resume scan · " + scanLabel;
     el("number").disabled = !control;
     el("zoneField").hidden = r.model !== "TM8200";
     el("area").disabled = !control || el("zoneField").hidden;
     el("select").disabled = !control || !el("number").validity.valid || !el("area").validity.valid;
     el("access").textContent = !online ? "Connection lost · controls locked" :
         replay(r) ? "Replay · read only" : !r.connected ? "Waiting for " + r.name :
-        !r.control ? "Monitor only" : r.scan ? "Scan target · Zone " + r.scan.zone + " / Group " + r.scan.group :
-        "Control enabled · No scan target";
+        !r.control ? "Monitor only · Controls disabled" : r.scan ?
+        (scanning ? "Already scanning · " : "Scan target · ") + scanLabel :
+        "Scan unavailable · Set scan_target in radios.toml";
     historyRows(r, control);
 }
 
@@ -191,7 +196,7 @@ async function send(action, args = {}) {
         }
         if (action === "select") el("tune").reset();
         const c = data.channel;
-        const text = c?.mode === "scanning" ? "Scanning group " + (c.group ?? "—") :
+        const text = c?.mode === "scanning" ? (c.group == null ? "Scanning" : "Scanning group " + c.group) :
             c?.channel != null ? modes[c.mode] + " channel " + c.channel : "Channel unknown";
         message(text + (c?.zone != null ? " · Zone " + c.zone : ""));
         noticeTimer = setTimeout(() => message(""), 7000);

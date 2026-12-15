@@ -34,6 +34,17 @@ class EncodingTests(unittest.TestCase):
         self.assertEqual(goto_frame(12, 1), b"g060100120F\r")
         self.assertEqual(goto_frame(0, 2), b"g0602000011\r")
 
+    def test_tm8100_selector_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "mid.toml"
+            for value in ("selector=0", "selector=true", "selector=1,zone=2,group=1", "selector=-1"):
+                path.write_text('[r]\nname="Mid"\nmodel="TM8100"\ndevice="dummy"\nscan_target={' + value + '}')
+                if value == "selector=0":
+                    self.assertEqual(Radio.load(path, "r").scan_target, {"selector": 0})
+                else:
+                    with self.assertRaises(ValueError):
+                        Radio.load(path, "r")
+
     def test_control_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "radio.toml"
@@ -117,6 +128,30 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(QueryError) as err:
             await task
         self.assertFalse(err.exception.change_attempted)
+        self.assertTrue(self.port.writes.empty())
+
+    async def test_tm8100_resume_and_repeat(self):
+        self.setup_radio(replace(RADIO, model="TM8100", scan_target={"selector": 0}))
+        task = self.start("resume")
+        await self.expect(READ, b".p052104331\r.")
+        await self.expect(b"g01008\r", b".")
+        await self.expect(READ, b".p04211068\r.")
+        result = await task
+        self.assertEqual(result["match"], "observed_scan_mode")
+        self.assertIsNone(result["channel"]["group"])
+        task = self.start("resume")
+        await self.expect(READ, b".p04211068\r.")
+        self.assertFalse((await task)["change_sent"])
+        self.assertTrue(self.port.writes.empty())
+
+    async def test_tm8100_resume_rejects_selected(self):
+        self.setup_radio(replace(RADIO, model="TM8100", scan_target={"selector": 0}))
+        task = self.start("resume")
+        await self.expect(READ, b".p052104331\r.")
+        await self.expect(b"g01008\r", b".")
+        await self.expect(READ, encode_frame("p", "2100"))
+        with self.assertRaisesRegex(QueryError, "unverified"):
+            await task
         self.assertTrue(self.port.writes.empty())
 
     async def test_midband_change_without_zone(self):

@@ -62,6 +62,33 @@ the radio.
 
 ## Returning to a scan group
 
+### TM8100
+
+The web **Scan** key uses the same action as `taitd.ctl radio2 resume`.
+Set `allow_queries = true`, `allow_control = true` and a selector in the
+appropriate radio section. Use the entry that starts scanning in the
+programming for that particular radio. For example, to trial selector 0
+on radio2, use
+
+```toml
+scan_target = { selector = 0 }
+```
+
+Selector 0 is a candidate only. The short `p04211068` report indicates
+scanning and does not establish the selector. Keep the front panel
+available to restore scanning. Start on a known fixed channel, then run
+`python -m taitd.ctl radio2 resume --trace`. A verified change requires
+`change_sent: true` and `match: observed_scan_mode`. A selected channel
+with the same number fails verification. When already scanning, no change
+is sent. This cannot switch between groups while scanning or verify group
+identity. Omit scan_target on a radio with no scan function.
+
+Update the daemon modules before adding the setting. Restart each affected
+daemon and the panel, then reload the browser. The panel installer alone
+does not update the radio daemon.
+
+### TM8200
+
 The live TM8200 trial started in zone 2, scan group 1 (`p0921102000170`).
 Sending `g0602065303` produced `p0921002065364` immediately and the same
 report after a fresh `f03052A0` query. This confirms that `select 653 --zone 2`
