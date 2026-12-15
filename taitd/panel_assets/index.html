@@ -32,11 +32,7 @@
     <span class="subline"><span></span><b></b></span></button>
   </template>
   <section class="deck" aria-label="Radio control head">
-    <div class="speaker" aria-hidden="true">
-      <div class="maker">TAIT</div>
-      <div class="grille"></div>
-      <div id="model">TM8000</div>
-    </div>
+    <div class="faceplate" id="faceplate">
     <div class="centre">
       <div class="bezel">
         <div class="lcd" id="display">
@@ -53,6 +49,16 @@
         <button id="resume" type="button" disabled><svg><use href="#scan"/></svg>Scan</button>
       </div>
     </div>
+    <div class="speaker">
+      <div class="radioLamps">
+        <span id="scanLamp" class="radioLamp scanLamp" role="img" aria-label="Scan inactive"><i></i>SCAN</span>
+        <span id="rxLamp" class="radioLamp rxLamp" role="img" aria-label="RX inactive"><i></i>RX</span>
+      </div>
+      <div id="model">TM8000</div>
+      <div class="grille" aria-hidden="true"></div>
+      <div class="maker" aria-hidden="true">TAIT</div>
+    </div>
+    </div>
     <form id="tune" autocomplete="off">
       <div class="formhead"><svg><use href="#target"/></svg>Channel select</div>
       <div class="fields">
@@ -63,6 +69,28 @@
     </form>
   </section>
   <div class="strip"><div id="access">Waiting for radio data</div><output id="notice" aria-live="polite"></output></div>
+  <details class="history receiverHistory" id="receiverHistory" open>
+    <summary>Receiver activity <span id="activityStatus">Waiting for observations</span></summary>
+    <div class="activityControls">
+      <label>Window <select id="activityWindow"><option value="1">1 minute</option><option value="5">5 minutes</option><option value="15">15 minutes</option><option value="60">60 minutes</option></select></label>
+      <span id="activityStats"></span>
+    </div>
+    <svg id="activityChart" viewBox="0 0 1000 115" role="img" aria-label="Receiver activity timeline"></svg>
+    <p class="activityLegend"><span class="legendBusy"></span> Busy <span class="legendIdle"></span> Idle <span class="legendUnknown"></span> Unknown / unavailable · Hover a burst for time and channel</p>
+    <div class="reportScroll"><table><thead><tr><th>Start AWST</th><th>End AWST</th><th>Channel</th><th>Duration in window</th></tr></thead><tbody id="activityRows"></tbody></table></div>
+    <p id="activityEmpty">No observed carrier in this window</p>
+    <p class="activityLegend" id="captureNote" hidden>Some TM8100 scan configurations report carrier without identifying the captured channel. These bursts remain unidentified.</p>
+  </details>
+  <details class="history receiverHistory" id="utilisation">
+    <summary>Channel utilisation <span id="utilStatus">Recorded receiver history</span></summary>
+    <div class="activityControls">
+      <label>Period <select id="utilDays"><option value="1">24 hours</option><option value="7" selected>7 days</option><option value="30">30 days</option><option value="0">All recorded</option></select></label>
+      <span id="utilCoverage"></span>
+    </div>
+    <p class="activityLegend" id="lastRx">Last RX: no observations yet</p>
+    <div class="reportScroll"><table class="utilTable"><thead><tr><th>Channel</th><th>Last RX AWST (all recorded)</th><th>Segments</th><th>RX time</th><th>Utilisation</th><th>Share of RX</th></tr></thead><tbody id="utilRows"></tbody></table></div>
+    <p class="activityLegend">Observed receiver time only. Unidentified traffic is not assigned to any channel. Segments can split when channel changes. Last RX is the latest observed busy time, even outside the selected period.</p>
+  </details>
   <section class="history" id="avl" aria-labelledby="avlTitle" hidden>
     <div class="toolbar">
       <h2 id="avlTitle"><svg><use href="#target"/></svg>AVL reports</h2>

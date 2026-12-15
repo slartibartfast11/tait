@@ -4,6 +4,7 @@ import json
 import os
 import select
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -16,7 +17,7 @@ from unittest.mock import patch
 from fastapi import HTTPException
 
 from taitd.metadata import snapshots
-from taitd.panel import Station, load_radios, stream
+from taitd.panel import ActivityArchive, ReceiverActivity, Station, activity_intervals, load_radios, stream
 from taitd.reader import Radio
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,8 +27,81 @@ class PanelTests(unittest.TestCase):
     def setUp(self):
         self.station = Station("radio3", Radio("VHF Hi", "TM8200", "/unused", port=8213,
                                                allow_control=True, allow_queries=True))
+        self.addCleanup(self.station.activity.close)
         self.station.state.update(connected=True, session="one", query=True, control=True,
                                   channel={"mode": "captured", "zone": 2, "channel": 354, "group": None})
+
+    def test_activity_channel_capture_order_and_stale_capture(self):
+        def ch(n, mode="captured"):
+            return {"channel": n, "zone": 2, "mode": mode}
+
+        events = [
+            (1, "radio.connected", None, None, True),
+            (2, "receiver.idle", False, None, True),
+            (3, "channel.captured", False, ch(351), True),
+            (4, "receiver.busy", True, ch(351), True),
+            (6, "channel.captured", True, ch(644), True),
+            (8, "receiver.idle", False, ch(644), True),
+            (9, "receiver.busy", True, ch(644), True),
+            (10, "channel.captured", True, ch(351), True),
+            (12, "radio.disconnected", None, None, False),
+        ]
+        intervals = activity_intervals(events, 0, 15)
+        self.assertEqual([(e["start"], e["end"], e["channel"]["number"] if e["channel"] else None)
+                          for e in intervals if e["state"] == "busy"],
+                         [(4, 6, 351), (6, 8, 644), (9, 10, None), (10, 12, 351)])
+        self.assertEqual(intervals[-1]["state"], "unknown")
+        self.assertEqual(intervals[0]["state"], "unknown")
+
+    def test_activity_fixed_radio_window_and_coverage(self):
+        history = ReceiverActivity()
+        self.addCleanup(history.close)
+        c = {"channel": 7, "zone": None, "mode": "selected"}
+        history.events.extend([(10, "receiver.busy", True, c, True),
+                               (20, "receiver.idle", False, c, True),
+                               (30, "radio.disconnected", None, None, False)])
+        data = history.view(1, end=65)
+        self.assertEqual(data["known_seconds"], 20)
+        self.assertEqual(data["busy_seconds"], 10)
+        self.assertEqual(data["intervals"][1]["channel"]["number"], 7)
+        self.assertEqual(data["intervals"][-1]["state"], "unknown")
+
+    def test_activity_close_ignores_late_subscriber_events(self):
+        history = ReceiverActivity()
+        self.addCleanup(history.close)
+        item = {"timestamp": "2026-12-15T12:00:00+00:00", "event": "receiver.busy",
+                "busy": True, "channel": None, "connected": True, "source": "serial"}
+        history.append(item)
+        history.close()
+        history.close()
+        history.append(item)
+        history.reset([], item)
+        history.checkpoint()
+        history.offline()
+        with self.assertRaises(sqlite3.ProgrammingError):
+            history.archive.db.execute("SELECT 1")
+
+    def test_archive_persistence_and_unidentified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rx.sqlite3"
+            a = ActivityArchive(path)
+            c = {"channel": 55, "zone": 2, "mode": "selected"}
+            a.observe((100, "receiver.busy", True, c, True))
+            a.advance(102)
+            a.observe((105, "receiver.idle", False, c, True))
+            a.observe((110, "receiver.busy", True, None, True))
+            a.observe((112, "radio.disconnected", None, None, False))
+            a.db.close()
+            b = ActivityArchive(path)
+            b.reset([], (120, "radio.snapshot", False, None, True))
+            result = b.summary(0, 125)
+            self.assertEqual(result["busy_seconds"], 7)
+            self.assertEqual(result["known_seconds"], 17)
+            self.assertEqual(result["channels"][0]["channel"], 55)
+            self.assertEqual(result["channels"][0]["last_rx"], 105)
+            self.assertEqual(result["channels"][0]["segments"], 1)
+            self.assertIsNone(result["channels"][1]["channel"])
+            b.db.close()
 
     def test_config(self):
         path = ROOT / "config/radios.example.toml"

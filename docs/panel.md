@@ -81,6 +81,50 @@ client continues to handle channel changes separately.
 - Replay is labelled and read-only. The panel disables controls on
   disconnect. Recheck the state after reconnecting.
 
+## Receiver activity timeline
+
+The expandable receiver activity section works for every radio and shows
+busy, idle and unknown time over a selectable 1, 5, 15 or 60 minute window.
+Captured channel numbers (and zone where available) label busy segments;
+hover for details or use the recent segment table for short bursts. A new
+channel observation during a busy interval splits the interval. A cached
+scan capture is not reused after idle; time before a fresh capture is
+labelled ?. Fixed channel reports can label subsequent receiver events.
+These are CCDI observations, not independently verified RF measurements.
+
+The panel collects events even without a browser. On initial connection
+or reconnection it reloads up to 512 combined daemon events; the daemon's
+shared event buffer may contain fewer. The panel keeps up to 10,000 relevant
+events per radio in memory, with a one-hour time horizon and a predecessor
+for the left edge. The short graph is not persistent across panel/daemon restarts
+or SSE reconnects beyond the available daemon buffer. Unknown periods are
+not counted as idle; occupancy uses known time only and coverage is shown.
+Replay is not treated as live receiver activity. The timeline is passive
+and does not send radio commands. No daemon or configuration update is
+needed on top of the web panel prerequisites.
+
+## Channel utilisation and last RX
+
+Expand Channel utilisation for 24-hour, seven-day, 30-day or all-recorded
+statistics. Each observed zone/channel has its own row; a channel that has
+not been heard within the chosen period still retains its all-recorded last
+RX timestamp. Last RX is the end of the latest observed busy interval (or
+current time during an active one). Unidentified carrier activity is
+separate, including on TM8100 scan configurations which do not report the
+captured channel. Utilisation is RX time divided by known receiver time;
+share is the fraction of observed RX time. Neither measures RF activity on
+channels that were not being monitored.
+
+The panel service creates a private systemd StateDirectory at
+/var/lib/tait-panel, with one SQLite archive per radio. Foreground runs can
+use --state-dir PATH; without it, the archive is in memory. No raw GPS or
+ANI records are stored. Known intervals are retained indefinitely, with
+open intervals checkpointed every 30 seconds; a crash can lose the
+uncheckpointed tail. An initial empty archive can seed from the daemon
+buffer, but later reconnects do not backfill an existing archive, avoiding
+double counting. Time without observations during panel outages is not
+assumed idle. No historical December logs are automatically imported.
+
 ## Run under systemd
 
 Stop any foreground panel with Ctrl+C first. On an existing deployment,

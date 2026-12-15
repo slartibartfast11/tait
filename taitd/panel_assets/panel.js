@@ -56,13 +56,20 @@ const segments = [
     "M6 40L11 37H37L42 40L37 43H11Z"
 ];
 const masks = [63,6,91,79,102,109,125,7,127,111];
-function figures(number, unit) {
-    const text = number == null ? "--" : String(number).padStart(unit === "GROUP" ? 2 : 3, "0");
+function figures(number, unit, model) {
+    const numericHead = model === "TM8100";
+    const text = number == null ? "--" : numericHead ? String(number).padStart(2, "0") :
+        String(number).padStart(unit === "GROUP" ? 2 : 3, "0");
     el("unit").textContent = unit;
     el("digits").setAttribute("aria-label", number == null ? "No number reported" : unit + " " + number);
-    if (text === lastNumber) return;
-    lastNumber = text;
+    const key = model + "/" + text;
+    if (key === lastNumber) return;
+    lastNumber = key;
     el("digits").replaceChildren();
+    if (model === "TM8200") {
+        el("digits").textContent = text;
+        return;
+    }
     for (const digit of text) {
         const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
         svg.setAttribute("viewBox", "3 0 42 80");
@@ -172,6 +179,15 @@ function draw() {
     const c = (connected(r) || replay(r)) ? r.channel : null;
     const receiver = r.capabilities.receiver_activity === "enabled" || r.busy != null;
     el("model").textContent = r.model;
+    el("faceplate").dataset.model = r.model;
+    // Lamps represent reported live state, not a command request or a replay.
+    const live = connected(r) && !replay(r);
+    const scanLit = live && (c?.mode === "scanning" || c?.mode === "captured");
+    const rxLit = live && r.busy === true;
+    for (const [id, lit, label] of [["scanLamp", scanLit, "Scan"], ["rxLamp", rxLit, "RX"]]) {
+        el(id).classList.toggle("lit", lit);
+        el(id).setAttribute("aria-label", label + (lit ? " active" : " not indicated"));
+    }
     el("name").textContent = r.name;
     el("display").classList.toggle("offline", !connected(r));
     el("receiver").textContent = replay(r) ? "REPLAY" : !connected(r) ? "NO LINK" :
@@ -179,7 +195,7 @@ function draw() {
     el("receiver").classList.toggle("busy", connected(r) && r.busy === true);
     el("mode").textContent = !connected(r) && !replay(r) ? status(r) : modes[c?.mode] || configured(r);
     el("zone").textContent = c?.zone != null ? "ZONE " + String(c.zone).padStart(2, "0") : "";
-    figures(c?.mode === "scanning" ? c.group : c?.channel, !c ? "" : scan(r) ? "GROUP" : "CH");
+    figures(c?.mode === "scanning" ? c.group : c?.channel, !c ? "" : scan(r) ? "GROUP" : "CH", r.model);
     el("channel").disabled = !(available && r.query);
     el("holdChannel").disabled = !(control && c?.mode === "captured" && c.channel != null);
     const scanLabel = !r.scan ? "" : r.model === "TM8100" ? "Selector " + r.scan.selector :
@@ -207,8 +223,131 @@ function message(text, error = false) {
     el("notice").textContent = text;
     el("notice").classList.toggle("error", error);
 }
+function activityChannel(c) {
+    if (!c) return "Unidentified";
+    return (c.zone == null ? "" : "Z" + c.zone + "/") + String(c.number);
+}
+function clearActivity(message) {
+    el("activityChart").replaceChildren();
+    el("activityRows").replaceChildren();
+    el("activityStatus").textContent = message;
+    el("activityStats").textContent = "";
+    el("activityEmpty").hidden = false;
+}
+function renderActivity(data) {
+    const chart = el("activityChart"), rows = el("activityRows");
+    chart.replaceChildren();
+    rows.replaceChildren();
+    const range = data.end - data.start;
+    const x = stamp => 24 + 952 * (stamp - data.start) / range;
+    function node(tag, attrs, text, parent = chart) {
+        const n = document.createElementNS(chart.namespaceURI, tag);
+        for (const [key, value] of Object.entries(attrs)) n.setAttribute(key, value);
+        if (text != null) n.textContent = text;
+        parent.append(n);
+        return n;
+    }
+    for (let i = 0; i <= 4; i++) {
+        const stamp = data.start + range * i / 4;
+        node("line", {x1:x(stamp), x2:x(stamp), y1:18, y2:79, class:"activityGrid"});
+        node("text", {x:x(stamp), y:101, "text-anchor":i === 0 ? "start" : i === 4 ? "end" : "middle"},
+             clock.format(new Date(stamp * 1000)));
+    }
+    const bursts = data.intervals.filter(e => e.state === "busy");
+    for (const e of data.intervals) {
+        const left = x(e.start), width = x(e.end) - left;
+        const label = e.channel ? activityChannel(e.channel) : "?";
+        const rect = node("rect", {x:left, y:e.state === "busy" ? 32 : 57, width,
+            height:e.state === "busy" ? 45 : 20, class:"activity" + e.state[0].toUpperCase() + e.state.slice(1)});
+        node("title", {}, clock.format(new Date(e.start * 1000)) + "–" +
+             clock.format(new Date(e.end * 1000)) + " AWST · " + e.state +
+             (e.state === "busy" ? " · " + label : "") + " · " + (e.end-e.start).toFixed(2) + " s", rect);
+        if (e.state === "busy" && width >= label.length * 8 + 5)
+            node("text", {x:left+width/2, y:25, "text-anchor":"middle", class:"activityTag"}, label);
+    }
+    for (const e of bursts.slice(-12).reverse()) {
+        const row = rows.insertRow();
+        for (const value of [clock.format(new Date(e.start*1000)), clock.format(new Date(e.end*1000)),
+            activityChannel(e.channel), (e.end-e.start).toFixed(2) + " s"]) row.insertCell().textContent = value;
+    }
+    el("activityEmpty").hidden = bursts.length > 0;
+    el("captureNote").hidden = radios.get(active)?.model !== "TM8100" || !bursts.some(e => !e.channel);
+    el("activityStatus").textContent = data.known_seconds > 0 ? "Observed receiver state" : "No known receiver state";
+    el("activityStats").textContent = data.known_seconds > 0
+        ? (100 * data.busy_seconds/data.known_seconds).toFixed(1) + "% busy · " +
+          Math.round(100 * data.known_seconds/range) + "% coverage" : "Coverage unknown";
+}
+let activityPending = false, activityGeneration = 0;
+async function refreshActivity() {
+    if (activityPending || !active || !el("receiverHistory").open || !online) return;
+    activityPending = true;
+    const key = active, minutes = el("activityWindow").value, generation = activityGeneration;
+    try {
+        const response = await fetch("/activity/" + encodeURIComponent(key) + "?minutes=" + minutes,
+                                     {signal:AbortSignal.timeout(5000), redirect:"error"});
+        if (!response.ok) throw Error("Activity unavailable");
+        const data = await response.json();
+        if (generation === activityGeneration && active === key && online) renderActivity(data);
+    } catch {
+        if (generation === activityGeneration && active === key) clearActivity("Activity unavailable");
+    } finally { activityPending = false; }
+}
+el("activityWindow").onchange = () => { activityGeneration++; clearActivity("Loading"); refreshActivity(); };
+el("receiverHistory").ontoggle = refreshActivity;
+setInterval(refreshActivity, 1000);
+
+const utilDate = new Intl.DateTimeFormat("en-AU", {timeZone:"Australia/Perth", dateStyle:"short", timeStyle:"medium", hour12:false});
+const rxDate = stamp => stamp == null ? "—" : utilDate.format(new Date(stamp*1000));
+function duration(seconds) {
+    return seconds >= 3600 ? (seconds/3600).toFixed(2)+" h" :
+        seconds >= 60 ? (seconds/60).toFixed(1)+" min" : seconds.toFixed(2)+" s";
+}
+function clearUtil(message) {
+    el("utilRows").replaceChildren();
+    el("utilStatus").textContent = message;
+    el("utilCoverage").textContent = "";
+    el("lastRx").textContent = "";
+}
+let utilPending = false;
+async function refreshUtil() {
+    if (utilPending || !active || !online || !el("utilisation").open) return;
+    utilPending = true;
+    const key = active, days = el("utilDays").value, generation = activityGeneration;
+    try {
+        const response = await fetch("/utilisation/"+encodeURIComponent(key)+"?days="+days,
+                                      {signal:AbortSignal.timeout(10000),redirect:"error"});
+        if (!response.ok) throw Error("Utilisation unavailable");
+        const data = await response.json();
+        if (active !== key || generation !== activityGeneration || days !== el("utilDays").value || !online) return;
+        const rows = el("utilRows");
+        rows.replaceChildren();
+        const last = data.channels.reduce((a,b) => (b.last_rx||0) > (a?.last_rx||0) ? b : a, null);
+        const label = r => activityChannel(r.channel == null ? null : {number:r.channel,zone:r.zone});
+        el("lastRx").textContent = last ? "Last RX: "+label(last)+" · "+rxDate(last.last_rx) : "Last RX: no observations yet";
+        el("utilStatus").textContent = data.start == null ? "No recorded history" : "From "+rxDate(data.start);
+        el("utilCoverage").textContent = duration(data.known_seconds)+" observed · "+duration(data.busy_seconds)+" RX";
+        for (const r of data.channels) {
+            const row = rows.insertRow();
+            for (const value of [label(r),rxDate(r.last_rx),r.segments,duration(r.seconds),
+                data.known_seconds ? (100*r.seconds/data.known_seconds).toFixed(2)+"%" : "—",
+                data.busy_seconds ? (100*r.seconds/data.busy_seconds).toFixed(1)+"%" : "—"])
+                row.insertCell().textContent = value;
+        }
+    } catch {
+        if (key === active && generation === activityGeneration) clearUtil("Utilisation unavailable");
+    } finally { utilPending = false; }
+}
+el("utilDays").onchange = () => { clearUtil("Loading"); refreshUtil(); };
+el("utilisation").ontoggle = refreshUtil;
+setInterval(refreshUtil, 10000);
+
 function choose(id) {
     active = id;
+    activityGeneration++;
+    clearActivity("Loading");
+    clearUtil("Loading");
+    refreshActivity();
+    refreshUtil();
     window.history.replaceState(null, "", "#" + id);
     el("tune").reset();
     el("filter").value = "";
@@ -294,6 +433,9 @@ function lost() {
     clearTimeout(watchdog);
     feed.close();
     online = false;
+    activityGeneration++;
+    clearActivity("Connection lost");
+    clearUtil("Connection lost");
     el("tune").reset();
     message("");
     draw();
