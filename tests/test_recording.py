@@ -1,4 +1,5 @@
 import subprocess
+import shlex
 import tempfile
 import unittest
 from datetime import date, datetime, timezone
@@ -76,6 +77,31 @@ class DailyTests(unittest.TestCase):
             config.write_text('[r]\nname="Test"\nmodel="TM8100"\ndevice="/dev/null"\n' + option)
             with self.assertRaises(ValueError):
                 Radio.load(config, "r")
+
+    def test_uploader_preserves_existing_labels(self):
+        unit = (ROOT / "systemd/tait-uploader.service").read_text()
+        pre = next(line for line in unit.splitlines() if line.startswith("ExecStartPre="))
+        command = shlex.split(pre.split("=", 1)[1].replace("$$", "$").replace("/run/shm", str(self.root)))
+        label = self.root / "VHF Hi.log"
+        label.write_text("VHF Hi- Ch: 238\n")
+        for _ in range(2):
+            subprocess.run(command, check=True)
+        self.assertEqual(label.read_text(), "VHF Hi- Ch: 238\n")
+        for name in ["6AR", "VHF Mid", "UHF"]:
+            self.assertEqual((self.root / (name + ".log")).read_bytes(), b"")
+
+    def test_legacy_launcher_skips_managed_uploader(self):
+        script = (ROOT / "taitgrab").read_text().replace('mkdir -p "${PID_DIR}"', ':')
+        script = script.split('main "$@"')[0]
+        script += """
+systemctl() { [[ $3 == tait-uploader.service ]]; }
+stop_pidfile() { echo "stop $2"; }
+stop_all
+start_update_vps
+"""
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
+        self.assertNotIn("stop update-vps", result.stdout)
+        self.assertIn("Skipping update-vps: managed by systemd", result.stdout)
 
     def test_legacy_launcher_skips_managed_slots(self):
         # Stub out all external actions, including the original PID handling.

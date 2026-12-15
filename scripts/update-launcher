@@ -14,7 +14,8 @@ fi
 # SHA-256 of the unmodified launcher on main before systemd handover.
 original=e4bfa4e6be1793144107ddc19fc9c99c60d620ce6eab946ee87d4e8861bd3333
 actual=$(sudo sha256sum -- "$target")
-if [[ ${actual%% *} != "$original" ]]; then
+previous=cdf81646a5a8260eefecd859e2af200a1205e531cc81a6850afb6c0290103ce3
+if [[ ${actual%% *} != "$original" && ${actual%% *} != "$previous" ]]; then
     echo "Local launcher differs. Review it before applying the systemd guards." >&2
     exit 1
 fi

@@ -1,9 +1,10 @@
 # Starbase deployment
 
-Install once and migrate one serial port at a time. The existing launcher
-continues to start the private uploader and any remaining legacy readers.
-Keep its boot job. The new units handle the radios you explicitly enable.
-Neither the installer nor the client needs uploader credentials.
+Install once and migrate one serial port at a time. If the old cron job
+has been removed, skip step 2, enable all four radios individually in step 3,
+and follow step 4 to restore uploader startup before rebooting. Otherwise
+use the guarded launcher in step 2 for any remaining legacy readers and
+the uploader. Keep only one startup path for each process.
 
 ## 1. Install without interrupting the feeds
 
@@ -94,6 +95,46 @@ Repeat the handover with the corresponding instance name for other radios.
 Radio1 carries position reports. If a downstream job needs timestamped
 /tmp/radio1.log records, leave that reader on the legacy path until that
 job supports binary input. Radio4 can report only receiver activity.
+
+## 4. Optional standalone uploader when retiring cron
+
+Deleting the cron entry leaves running processes alone. Before rebooting,
+check that all four reader instances and both VHF metadata instances have
+been enabled. Install the optional uploader unit separately. No keys or
+PHP files are copied. The old uploader ran as root. The new unit runs as
+tait-metadata, so verify that account can read and parse the script first.
+
+```bash
+cd ~/tait
+sudo -u tait-metadata /usr/bin/php -l /usr/local/grabserial/update-vps.php
+sudo install -m 0644 systemd/tait-uploader.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemd-analyze verify tait-uploader.service
+sudo systemctl enable tait-uploader.service
+pgrep -af '^(/usr/bin/)?php /usr/local/grabserial/update-vps[.]php$'
+```
+
+If the lint check fails, resolve permissions or PHP errors before enabling.
+Keep keys private. Do not make the script world-readable. Check any
+dependencies on the root home directory, network proxy settings or local
+files. The service uses a read-only filesystem outside shared memory and
+private temporary storage. It suppresses PHP output like the original
+launcher. A successful lint does not check remote delivery.
+
+Enabling without starting prevents a second uploader alongside the old
+process. To take over immediately, stop only the verified old PHP PID,
+then start the unit once the old process exits. If no copy is running,
+start the unit directly. Check the external feed and restart counter.
+
+```bash
+sudo systemctl start tait-uploader.service
+systemctl show tait-uploader.service -p ActiveState -p MainPID -p NRestarts
+systemctl is-enabled tait@radio{1..4} tait-metadata@radio{2,3} tait-uploader
+```
+
+The uploader creates missing empty label files without truncating existing
+ones. To return to the legacy uploader, disable and stop the standalone unit
+before restoring the legacy startup job.
 
 ## Capture policy
 

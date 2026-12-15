@@ -132,7 +132,16 @@ start_pipeline() {
     fi
 }
 
+uploader_managed() {
+    systemctl is-enabled --quiet tait-uploader.service 2>/dev/null ||
+        systemctl is-active --quiet tait-uploader.service 2>/dev/null
+}
+
 start_update_vps() {
+    if uploader_managed; then
+        log "Skipping update-vps: managed by systemd"
+        return 0
+    fi
     local pidfile="${PID_DIR}/update-vps.pid"
 
     if [ ! -x "${UPDATE_VPS}" ]; then
@@ -161,7 +170,9 @@ stop_all() {
             stop_pidfile "${PID_DIR}/${rid}.pid" "$rid"
         fi
     done
-    stop_pidfile "${PID_DIR}/update-vps.pid" "update-vps"
+    if ! uploader_managed; then
+        stop_pidfile "${PID_DIR}/update-vps.pid" "update-vps"
+    fi
 }
 
 main() {
