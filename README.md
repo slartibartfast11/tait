@@ -4,6 +4,16 @@ The existing feed uses `taitgrab`, `grabserial3.py` and `cddi_channel.php`.
 The experimental `taitd` reader runs separately. Start with offline replay.
 It requires Python 3.11+ and runs from this checkout.
 
+## Broadcastify metadata
+
+The [metadata client and cutover guide](docs/metadata.md) covers offline
+testing, a radio3 trial and rollback. It keeps the existing shared-memory
+filenames and uploader. With a radio3 service running, try:
+
+```sh
+.venv/bin/python -m taitd.metadata radio3 --config config/radios.example.toml --debug --once
+```
+
 ## Read-only HTTP service
 
 See [HTTP API and systemd setup](docs/service.md) for offline API replay,

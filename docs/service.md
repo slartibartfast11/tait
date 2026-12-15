@@ -132,5 +132,4 @@ sudo systemctl stop tait@radio4
 ```
 
 The template uses a dynamic user with the dialout supplementary group.
-Starting a unit does not enable it at boot. Keep the production feeds
-on their current services until a metadata client is in place.
+Starting a unit does not enable it at boot. See the [metadata client guide](metadata.md) for a one-radio cutover.

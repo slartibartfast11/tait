@@ -8,14 +8,9 @@ from contextlib import ExitStack, closing
 from dataclasses import asdict
 from pathlib import Path
 
-from .ccdi import Channel, ProgressReader, RadioState
+from .ccdi import ProgressReader, RadioState
+from .labels import label
 from .reader import Radio, capture, replay, serial_chunks
-
-
-def label(name: str, channel: Channel) -> str:
-    if channel.channel is None:
-        return f"{name}- ({channel.mode})"
-    return f"{name}- Ch: {channel.channel}"
 
 
 def reports(chunks: Iterator[bytes], eof: bool, reader: ProgressReader) -> Iterator[str]:
