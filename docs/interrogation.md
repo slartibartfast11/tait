@@ -119,15 +119,17 @@ numbers, screen contents and capture files as private.
 
 ### Interpretation and diagnostics
 
-- A TM8200 running CCDI 03.06 answered the model and version requests but
-  returned `e03003A5` to `q0270C6`. This is transaction error 03 (parameter),
-  distinct from 01 (unsupported) and 02 (checksum). The daemon reports HTTP
-  502 and leaves display support unknown. Tait gives this exact request on
-  page 47 and requires software handshaking (XON/XOFF) off on the radio's
-  CCDI port on page 49. Check the radio programming before another trial.
-  The error alone does not identify the cause. Compare a manually selected
-  channel with scanning using `channel --trace` and `display --trace` in
-  each state. The daemon never retries with guessed parameters.
+- A TM8200 running CCDI 03.06 answered the model and version requests.
+  After `f03052A0`, it reported `p0921002065364` (zone 2, selected channel
+  653). The display request `q0270C6` still returned `e03003A5` while
+  parked. This is transaction error 03 (parameter). It does not establish
+  a licensing requirement. The daemon reports HTTP 502, leaves display
+  support unknown and preserves the reported channel. Tait documents the
+  request on page 47 and requires radio-side XON/XOFF off on page 49.
+- Use `watch` independently of LCD support. To block LCD requests on one
+  unit, add `display = "disabled"` inside its existing `capabilities`
+  table and restart that instance. This is optional. The daemon never
+  requests the display automatically.
 - The capabilities endpoint does not probe hardware. Successful queries
   confirm support in this session. Type 0 error 01 is recorded as
   unsupported. Timeouts do not establish licensing or hardware support.

@@ -99,6 +99,23 @@ class QueryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["channel"]["channel"], 238)
         self.assertEqual(self.monitor.recent()[-1]["event"], "channel.captured")
 
+    async def test_selected_channel_survives_display_error(self):
+        task = await self.begin("channel")
+        self.monitor.feed(b".p0921002065364\r.")
+        result = await task
+        expected = {"mode": "selected", "zone": 2, "channel": 653, "group": None}
+        self.assertEqual(result["trace"], [{"tx": "f03052A0\r"}, {"rx": "p0921002065364"}])
+        self.assertEqual(result["channel"], expected)
+        self.assertEqual(result["match"], "first_channel_report")
+
+        task = await self.begin("display")
+        self.monitor.feed(b".e03003A5\r.")
+        with self.assertRaisesRegex(QueryError, "CCDI 003"):
+            await task
+        self.assertEqual(self.monitor.snapshot()["channel"], expected)
+        self.assertEqual(self.q.info()["queries"]["channel"], "observed")
+        self.assertEqual(self.monitor.recent()[-1]["event"], "channel.selected")
+
     async def test_complete_display_only(self):
         task = await self.begin("display")
         for byte in DISPLAY[:-8]:
