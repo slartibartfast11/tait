@@ -207,8 +207,83 @@ function message(text, error = false) {
     el("notice").textContent = text;
     el("notice").classList.toggle("error", error);
 }
+function activityChannel(c) {
+    if (!c) return "?";
+    return (c.zone == null ? "" : "Z" + c.zone + "/") + String(c.number);
+}
+function clearActivity(message) {
+    el("activityChart").replaceChildren();
+    el("activityRows").replaceChildren();
+    el("activityStatus").textContent = message;
+    el("activityStats").textContent = "";
+    el("activityEmpty").hidden = false;
+}
+function renderActivity(data) {
+    const chart = el("activityChart"), rows = el("activityRows");
+    chart.replaceChildren();
+    rows.replaceChildren();
+    const range = data.end - data.start;
+    const x = stamp => 24 + 952 * (stamp - data.start) / range;
+    function node(tag, attrs, text, parent = chart) {
+        const n = document.createElementNS(chart.namespaceURI, tag);
+        for (const [key, value] of Object.entries(attrs)) n.setAttribute(key, value);
+        if (text != null) n.textContent = text;
+        parent.append(n);
+        return n;
+    }
+    for (let i = 0; i <= 4; i++) {
+        const stamp = data.start + range * i / 4;
+        node("line", {x1:x(stamp), x2:x(stamp), y1:18, y2:79, class:"activityGrid"});
+        node("text", {x:x(stamp), y:101, "text-anchor":i === 0 ? "start" : i === 4 ? "end" : "middle"},
+             clock.format(new Date(stamp * 1000)));
+    }
+    const bursts = data.intervals.filter(e => e.state === "busy");
+    for (const e of data.intervals) {
+        const left = x(e.start), width = x(e.end) - left;
+        const label = activityChannel(e.channel);
+        const rect = node("rect", {x:left, y:e.state === "busy" ? 32 : 57, width,
+            height:e.state === "busy" ? 45 : 20, class:"activity" + e.state[0].toUpperCase() + e.state.slice(1)});
+        node("title", {}, clock.format(new Date(e.start * 1000)) + "–" +
+             clock.format(new Date(e.end * 1000)) + " AWST · " + e.state +
+             (e.state === "busy" ? " · " + label : "") + " · " + (e.end-e.start).toFixed(2) + " s", rect);
+        if (e.state === "busy" && width >= label.length * 8 + 5)
+            node("text", {x:left+width/2, y:25, "text-anchor":"middle", class:"activityTag"}, label);
+    }
+    for (const e of bursts.slice(-12).reverse()) {
+        const row = rows.insertRow();
+        for (const value of [clock.format(new Date(e.start*1000)), clock.format(new Date(e.end*1000)),
+            activityChannel(e.channel), (e.end-e.start).toFixed(2) + " s"]) row.insertCell().textContent = value;
+    }
+    el("activityEmpty").hidden = bursts.length > 0;
+    el("activityStatus").textContent = data.known_seconds > 0 ? "Observed receiver state" : "No known receiver state";
+    el("activityStats").textContent = data.known_seconds > 0
+        ? (100 * data.busy_seconds/data.known_seconds).toFixed(1) + "% busy · " +
+          Math.round(100 * data.known_seconds/range) + "% coverage" : "Coverage unknown";
+}
+let activityPending = false, activityGeneration = 0;
+async function refreshActivity() {
+    if (activityPending || !active || !el("receiverHistory").open || !online) return;
+    activityPending = true;
+    const key = active, minutes = el("activityWindow").value, generation = activityGeneration;
+    try {
+        const response = await fetch("/activity/" + encodeURIComponent(key) + "?minutes=" + minutes,
+                                     {signal:AbortSignal.timeout(5000), redirect:"error"});
+        if (!response.ok) throw Error("Activity unavailable");
+        const data = await response.json();
+        if (generation === activityGeneration && active === key && online) renderActivity(data);
+    } catch {
+        if (generation === activityGeneration && active === key) clearActivity("Activity unavailable");
+    } finally { activityPending = false; }
+}
+el("activityWindow").onchange = () => { activityGeneration++; clearActivity("Loading"); refreshActivity(); };
+el("receiverHistory").ontoggle = refreshActivity;
+setInterval(refreshActivity, 1000);
+
 function choose(id) {
     active = id;
+    activityGeneration++;
+    clearActivity("Loading");
+    refreshActivity();
     window.history.replaceState(null, "", "#" + id);
     el("tune").reset();
     el("filter").value = "";
@@ -294,6 +369,8 @@ function lost() {
     clearTimeout(watchdog);
     feed.close();
     online = false;
+    activityGeneration++;
+    clearActivity("Connection lost");
     el("tune").reset();
     message("");
     draw();

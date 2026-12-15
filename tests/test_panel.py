@@ -16,7 +16,7 @@ from unittest.mock import patch
 from fastapi import HTTPException
 
 from taitd.metadata import snapshots
-from taitd.panel import Station, load_radios, stream
+from taitd.panel import ReceiverActivity, Station, activity_intervals, load_radios, stream
 from taitd.reader import Radio
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +28,40 @@ class PanelTests(unittest.TestCase):
                                                allow_control=True, allow_queries=True))
         self.station.state.update(connected=True, session="one", query=True, control=True,
                                   channel={"mode": "captured", "zone": 2, "channel": 354, "group": None})
+
+    def test_activity_channel_capture_order_and_stale_capture(self):
+        def ch(n, mode="captured"):
+            return {"channel": n, "zone": 2, "mode": mode}
+
+        events = [
+            (1, "radio.connected", None, None, True),
+            (2, "receiver.idle", False, None, True),
+            (3, "channel.captured", False, ch(351), True),
+            (4, "receiver.busy", True, ch(351), True),
+            (6, "channel.captured", True, ch(644), True),
+            (8, "receiver.idle", False, ch(644), True),
+            (9, "receiver.busy", True, ch(644), True),
+            (10, "channel.captured", True, ch(351), True),
+            (12, "radio.disconnected", None, None, False),
+        ]
+        intervals = activity_intervals(events, 0, 15)
+        self.assertEqual([(e["start"], e["end"], e["channel"]["number"] if e["channel"] else None)
+                          for e in intervals if e["state"] == "busy"],
+                         [(4, 6, 351), (6, 8, 644), (9, 10, None), (10, 12, 351)])
+        self.assertEqual(intervals[-1]["state"], "unknown")
+        self.assertEqual(intervals[0]["state"], "unknown")
+
+    def test_activity_fixed_radio_window_and_coverage(self):
+        history = ReceiverActivity()
+        c = {"channel": 7, "zone": None, "mode": "selected"}
+        history.events.extend([(10, "receiver.busy", True, c, True),
+                               (20, "receiver.idle", False, c, True),
+                               (30, "radio.disconnected", None, None, False)])
+        data = history.view(1, end=65)
+        self.assertEqual(data["known_seconds"], 20)
+        self.assertEqual(data["busy_seconds"], 10)
+        self.assertEqual(data["intervals"][1]["channel"]["number"], 7)
+        self.assertEqual(data["intervals"][-1]["state"], "unknown")
 
     def test_config(self):
         path = ROOT / "config/radios.example.toml"

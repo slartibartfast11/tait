@@ -63,6 +63,17 @@
     </form>
   </section>
   <div class="strip"><div id="access">Waiting for radio data</div><output id="notice" aria-live="polite"></output></div>
+  <details class="history receiverHistory" id="receiverHistory" open>
+    <summary>Receiver activity <span id="activityStatus">Waiting for observations</span></summary>
+    <div class="activityControls">
+      <label>Window <select id="activityWindow"><option value="1">1 minute</option><option value="5">5 minutes</option><option value="15">15 minutes</option><option value="60">60 minutes</option></select></label>
+      <span id="activityStats"></span>
+    </div>
+    <svg id="activityChart" viewBox="0 0 1000 115" role="img" aria-label="Receiver activity timeline"></svg>
+    <p class="activityLegend"><span class="legendBusy"></span> Busy <span class="legendIdle"></span> Idle <span class="legendUnknown"></span> Unknown / unavailable · Hover a burst for time and channel</p>
+    <div class="reportScroll"><table><thead><tr><th>Start AWST</th><th>End AWST</th><th>Channel</th><th>Duration in window</th></tr></thead><tbody id="activityRows"></tbody></table></div>
+    <p id="activityEmpty">No observed carrier in this window</p>
+  </details>
   <section class="history" id="avl" aria-labelledby="avlTitle" hidden>
     <div class="toolbar">
       <h2 id="avlTitle"><svg><use href="#target"/></svg>AVL reports</h2>

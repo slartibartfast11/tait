@@ -8,7 +8,9 @@ import re
 import threading
 import time
 import tomllib
+from collections import deque
 from contextlib import asynccontextmanager, closing
+from datetime import datetime
 from pathlib import Path
 
 import uvicorn
@@ -21,6 +23,9 @@ from .reader import Radio
 
 ASSETS = Path(__file__).with_name("panel_assets")
 HISTORY = 30
+ACTIVITY_LIMIT = 10000
+ACTIVITY_BACKFILL = 512
+ACTIVITY_WINDOWS = (1, 5, 15, 60)
 
 
 def load_radios(path, port):
@@ -50,6 +55,116 @@ def request_json(port, endpoint, radio_id=None, data=None):
             return response.status, json.load(response)
 
 
+def activity_intervals(events, start, end):
+    """Build clipped receiver intervals from ordered, observed transitions.
+
+    A captured channel is usable only after a fresh capture event. Never
+    carry a captured channel across an idle transition into the next burst.
+    """
+    busy = None
+    channel = None
+    pending = None
+    cursor = start
+    result = []
+
+    def emit(until):
+        nonlocal cursor
+        until = max(cursor, min(end, until))
+        if until > cursor:
+            label = channel if busy is True else None
+            state = "busy" if busy is True else "idle" if busy is False else "unknown"
+            entry = {"start": cursor, "end": until, "state": state, "channel": label}
+            if result and result[-1]["state"] == state and result[-1]["channel"] == label:
+                result[-1]["end"] = until
+            else:
+                result.append(entry)
+        cursor = until
+
+    for item in events:
+        stamp, kind, observed, c, live = item
+        if stamp > end:
+            break
+        emit(stamp)
+        if not live:
+            busy = channel = pending = None
+            continue
+        mode = (c or {}).get("mode")
+        label = ({"number": c["channel"], "zone": c.get("zone")}
+                 if mode in ("selected", "captured", "temporary") and c.get("channel") is not None
+                 else None)
+        if kind.startswith("channel."):
+            if mode == "captured":
+                pending = label if busy is not True else None
+                if busy is True:
+                    channel = label
+            else:
+                pending = None
+                if busy is True:
+                    channel = label
+            if busy is None and observed is not None:
+                busy = observed
+                if busy is True:
+                    channel = label
+                    pending = None
+        elif kind == "receiver.busy":
+            busy = True
+            channel = label if mode in ("selected", "temporary") else pending if mode == "captured" else None
+            pending = None
+        elif kind == "receiver.idle":
+            busy = False
+            channel = pending = None
+        elif kind.startswith("radio."):
+            if observed != busy:
+                busy = observed
+                channel = label if busy is True and mode in ("selected", "temporary") else None
+                pending = None
+    emit(end)
+    return result
+
+
+class ReceiverActivity:
+    """Panel-owned, bounded history, independent of browser connections."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.events = deque(maxlen=ACTIVITY_LIMIT)
+
+    @staticmethod
+    def record(item):
+        return (datetime.fromisoformat(item["timestamp"]).timestamp(), item["event"],
+                item.get("busy"), item.get("channel"),
+                item.get("connected") is True and item.get("source") == "serial")
+
+    def reset(self, history, snapshot):
+        with self.lock:
+            self.events.clear()
+            self.events.extend(self.record(item) for item in history)
+            self.events.append(self.record(snapshot))
+
+    def append(self, item):
+        with self.lock:
+            self.events.append(self.record(item))
+            cutoff = self.events[-1][0] - 3600
+            while len(self.events) > 1 and self.events[1][0] < cutoff:
+                self.events.popleft()
+
+    def offline(self):
+        with self.lock:
+            if self.events and self.events[-1][4]:
+                self.events.append((time.time(), "radio.offline", None, None, False))
+
+    def view(self, minutes, end=None):
+        end = time.time() if end is None else end
+        start = end - minutes * 60
+        with self.lock:
+            events = list(self.events)
+        intervals = activity_intervals(events, start, end)
+        known = sum(e["end"] - e["start"] for e in intervals if e["state"] != "unknown")
+        busy = sum(e["end"] - e["start"] for e in intervals if e["state"] == "busy")
+        return {"start": start, "end": end, "intervals": intervals,
+                "known_seconds": known, "busy_seconds": busy}
+
+
 class Station:
     """One subscriber per daemon, shared by all browser sessions."""
 
@@ -61,6 +176,7 @@ class Station:
         self.info = {"radio": key, "name": radio.name, "model": radio.model,
                      "capabilities": radio.capabilities, "preferred": radio.allow_control}
         self.state = self.offline("connecting")
+        self.activity = ReceiverActivity()
 
     def offline(self, phase):
         return dict(self.info, phase=phase, connected=False, channel=None, busy=None,
@@ -71,6 +187,7 @@ class Station:
             try:
                 self.listen()
             except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
+                self.activity.offline()
                 if self.state["phase"] != "offline":
                     self.state = self.offline("offline")
             self.stop.wait(2)
@@ -91,25 +208,29 @@ class Station:
                     if item["radio"] != self.key or item["model"] != self.radio.model:
                         raise ValueError("Wrong radio for this port")
                     prefix, sequence = item["id"].split(":")
-                    if session != prefix or item["event"] == "radio.reset":
+                    rebuilding = session != prefix or item["event"] == "radio.reset"
+                    if rebuilding:
                         session = prefix
                         _, policy = request_json(self.radio.port, "queries")
                         if policy["radio"] != self.key:
                             raise ValueError("Wrong radio policy")
                         # Subscribe first. Later events are buffered in the socket.
-                        def recent(filters):
+                        def recent(filters, limit=HISTORY):
                             _, events = request_json(self.radio.port,
-                                f"events/recent?types={filters}&limit={HISTORY}")
+                                f"events/recent?types={filters}&limit={limit}")
                             return [e for e in events if e["radio"] == self.key and
                                     e["id"].startswith(prefix + ":") and
                                     int(e["id"].split(":")[1]) <= int(sequence)]
 
                         history = recent("channel.*")
                         reports = recent("position.*,ani.*") if avl else []
+                        self.activity.reset(recent("channel.*,receiver.*,radio.*", ACTIVITY_BACKFILL), item)
                     elif avl and item["event"].startswith(("position.", "ani.")):
                         reports = (reports + [item])[-HISTORY:]
                     elif item["event"].startswith("channel."):
                         history = (history + [item])[-HISTORY:]
+                    if not rebuilding and item["event"].startswith(("receiver.", "channel.", "radio.")):
+                        self.activity.append(item)
                     live = item["source"] == "serial" and item["connected"] is True
                     query = (live and self.radio.allow_queries and policy["enabled"]
                              and policy["queries"]["channel"] not in ("unsupported", "unavailable"))
@@ -226,6 +347,14 @@ def create_app(radios):
     async def events():
         return StreamingResponse(stream(stations), media_type="text/event-stream",
                                  headers={"X-Accel-Buffering": "no"})
+
+    @app.get("/activity/{key}")
+    def activity(key: str, minutes: int = 1):
+        if key not in stations:
+            raise HTTPException(404, "Unknown radio")
+        if minutes not in ACTIVITY_WINDOWS:
+            raise HTTPException(422, "Choose 1, 5, 15 or 60 minutes")
+        return stations[key].activity.view(minutes)
 
     @app.post("/command/{key}/{action}")
     def command(key: str, action: str, body: dict, request: Request):

@@ -81,6 +81,28 @@ client continues to handle channel changes separately.
 - Replay is labelled and read-only. The panel disables controls on
   disconnect. Recheck the state after reconnecting.
 
+## Receiver activity timeline
+
+The expandable receiver activity section works for every radio and shows
+busy, idle and unknown time over a selectable 1, 5, 15 or 60 minute window.
+Captured channel numbers (and zone where available) label busy segments;
+hover for details or use the recent segment table for short bursts. A new
+channel observation during a busy interval splits the interval. A cached
+scan capture is not reused after idle; time before a fresh capture is
+labelled ?. Fixed channel reports can label subsequent receiver events.
+These are CCDI observations, not independently verified RF measurements.
+
+The panel collects events even without a browser. On initial connection
+or reconnection it reloads up to 512 combined daemon events; the daemon's
+shared event buffer may contain fewer. The panel keeps up to 10,000 relevant
+events per radio in memory, with a one-hour time horizon and a predecessor
+for the left edge. History is not persistent across panel/daemon restarts
+or SSE reconnects beyond the available daemon buffer. Unknown periods are
+not counted as idle; occupancy uses known time only and coverage is shown.
+Replay is not treated as live receiver activity. The timeline is passive
+and does not send radio commands. No daemon or configuration update is
+needed on top of the web panel prerequisites.
+
 ## Run under systemd
 
 Stop any foreground panel with Ctrl+C first. On an existing deployment,
