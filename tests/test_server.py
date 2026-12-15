@@ -160,6 +160,30 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.event(resumed)["event"], "channel.captured")
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux serial service")
+    def test_daily_capture_and_health(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        config = self.directory / "daily.toml"
+        config.write_text(f'[test]\nname="Test"\nmodel="TM8100"\ndevice="{os.ttyname(slave)}"\n'
+                          'retention_days=3\n')
+        old = self.directory / "ccdi-2004-12-15.bin"
+        old.touch()
+        self.start("test", "--live", "--capture-dir", self.directory, config=config)
+        _, initial = self.wait_for("health", "connected", True)
+        self.assertFalse(old.exists())
+        self.assertEqual(initial["capture"]["retention_days"], 3)
+        self.assertIsNone(initial["capture"]["file"])
+        data = b"\x00\xff\x81\r\np0205C9\r"
+        os.write(master, data)
+        self.wait_for("status", "busy", True)
+        capture = self.request("health")[1]["capture"]
+        self.assertEqual(capture["mode"], "daily")
+        self.assertEqual(capture["bytes_written"], len(data))
+        self.assertEqual(capture["bytes_dropped"], 0)
+        self.assertEqual((self.directory / capture["file"]).read_bytes(), data)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux serial service")
     def test_unplug_and_reconnect(self):
         device = self.directory / "port"
         config = self.directory / "config.toml"

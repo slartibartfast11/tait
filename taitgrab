@@ -105,6 +105,9 @@ start_pipeline() {
     local label="$3"
     local enable_logger="$4"
 
+    if [ "${managed[$rid]}" = "1" ]; then
+        return 0
+    fi
     local raw_log="${LOG_DIR}/${rid}.log"
     local pidfile="${PID_DIR}/${rid}.pid"
 
@@ -142,11 +145,22 @@ start_update_vps() {
     echo "$!" > "${pidfile}"
 }
 
+# An enabled instance may still be starting at boot. Skip both stop and
+# start so a stale pidfile cannot signal a new process or clear a live label.
+declare -A managed=()
+
 stop_all() {
-    stop_pidfile "${PID_DIR}/radio1.pid" "radio1"
-    stop_pidfile "${PID_DIR}/radio2.pid" "radio2"
-    stop_pidfile "${PID_DIR}/radio3.pid" "radio3"
-    stop_pidfile "${PID_DIR}/radio4.pid" "radio4"
+    local rid
+    for rid in radio1 radio2 radio3 radio4; do
+        if systemctl is-enabled --quiet "tait@${rid}.service" 2>/dev/null ||
+           systemctl is-active --quiet "tait@${rid}.service" 2>/dev/null; then
+            managed[$rid]=1
+            log "Skipping ${rid}: managed by systemd"
+        else
+            managed[$rid]=0
+            stop_pidfile "${PID_DIR}/${rid}.pid" "$rid"
+        fi
+    done
     stop_pidfile "${PID_DIR}/update-vps.pid" "update-vps"
 }
 

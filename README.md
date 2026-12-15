@@ -4,6 +4,14 @@ The existing feed uses `taitgrab`, `grabserial3.py` and `cddi_channel.php`.
 The experimental `taitd` reader runs separately. Start with offline replay.
 It requires Python 3.11+ and runs from this checkout.
 
+## Permanent installation
+
+Follow the [Starbase deployment guide](docs/deployment.md) to install
+the systemd units, update the legacy launcher and hand over one radio at
+a time. The units record private binary files daily, retaining 14 Perth
+calendar dates per radio by default. Existing foreground capture and
+offline replay commands keep their original behaviour.
+
 ## Broadcastify metadata
 
 The [metadata client and cutover guide](docs/metadata.md) covers offline

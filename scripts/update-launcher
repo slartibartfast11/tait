@@ -1,0 +1,22 @@
+#!/bin/bash
+# Update only an explicit, unmodified legacy launcher. Never touch the uploader.
+set -euo pipefail
+if [[ $# != 1 || $1 != /* || ! -f $1 || -L $1 ]]; then
+    echo "Usage: $0 /absolute/path/to/the/installed/taitgrab" >&2
+    exit 2
+fi
+target=$1
+cd "$(dirname "$0")/.."
+if sudo cmp -s -- taitgrab "$target"; then
+    echo "Already current: $target"
+    exit 0
+fi
+# SHA-256 of the unmodified launcher on main before systemd handover.
+original=e4bfa4e6be1793144107ddc19fc9c99c60d620ce6eab946ee87d4e8861bd3333
+actual=$(sudo sha256sum -- "$target")
+if [[ ${actual%% *} != "$original" ]]; then
+    echo "Local launcher differs. Review it before applying the systemd guards." >&2
+    exit 1
+fi
+sudo install --backup=numbered -m 0755 taitgrab "$target"
+echo "Updated $target with a numbered backup. No processes restarted."

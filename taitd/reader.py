@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .ccdi import Model
 
@@ -19,6 +20,8 @@ class Radio:
     baud: int = 19200
     port: int | None = None
     capabilities: dict[str, str] = field(default_factory=dict)
+    retention_days: int = 14
+    capture_timezone: str = "Australia/Perth"
 
     @classmethod
     def load(cls, path: Path, radio_id: str):
@@ -41,6 +44,12 @@ class Radio:
             for key, value in radio.capabilities.items()
         ):
             raise ValueError("Invalid radio capabilities")
+        if type(radio.retention_days) is not int or not 1 <= radio.retention_days <= 36500:
+            raise ValueError("retention_days must be a positive integer up to 36500")
+        try:
+            ZoneInfo(radio.capture_timezone)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError(f"Unknown capture timezone: {radio.capture_timezone}") from exc
         return radio
 
     def resolve(self) -> str:

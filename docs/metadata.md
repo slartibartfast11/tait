@@ -45,28 +45,14 @@ then heartbeats. Use the test suite for a full stream with a daemon restart.
 Start with radio3. Leave radio1, radio2, radio4 and the uploader alone.
 This is a temporary trial, with no boot changes. Stop any replay instance
 on port 8213 first. The new unit does not append to `/tmp/radio3.log`.
-The original log is preserved. If continuous raw logging matters, see the
-[manual capture option](service.md) before switching.
+The original log is preserved. The unit writes daily binary files under
+/var/log/tait-radio3. For permanent use follow the [deployment guide](deployment.md).
 
 ### Install from the PR checkout
 
-These commands assume a dedicated /opt/tait installation, Debian, and
-the original device mapping. Review the site config, especially the label
-and port. The service account needs read access to that file.
-
-```bash
-cd ~/tait
-sudo install -d /opt/tait/taitd /etc/tait
-sudo install -m 0644 taitd/*.py /opt/tait/taitd/
-sudo python3 -m venv /opt/tait/.venv
-sudo /opt/tait/.venv/bin/python -m pip install -r requirements.txt
-sudo cp -n config/radios.example.toml /etc/tait/radios.toml
-cat /etc/tait/radios.toml
-id tait-metadata >/dev/null 2>&1 || sudo useradd --system --no-create-home --shell /usr/sbin/nologin tait-metadata
-sudo install -m 0644 systemd/tait@.service systemd/tait-metadata@.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemd-analyze verify tait@radio3.service tait-metadata@radio3.service
-```
+Run `bash scripts/install-systemd` from the checkout to install the
+templates without starting them. Review /etc/tait/radios.toml, especially
+the label and port. See [installation details](deployment.md).
 
 ### Release one serial port
 
