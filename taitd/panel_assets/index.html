@@ -79,6 +79,17 @@
     <p class="activityLegend"><span class="legendBusy"></span> Busy <span class="legendIdle"></span> Idle <span class="legendUnknown"></span> Unknown / unavailable · Hover a burst for time and channel</p>
     <div class="reportScroll"><table><thead><tr><th>Start AWST</th><th>End AWST</th><th>Channel</th><th>Duration in window</th></tr></thead><tbody id="activityRows"></tbody></table></div>
     <p id="activityEmpty">No observed carrier in this window</p>
+    <p class="activityLegend" id="captureNote" hidden>Some TM8100 scan configurations report carrier without identifying the captured channel. These bursts remain unidentified.</p>
+  </details>
+  <details class="history receiverHistory" id="utilisation">
+    <summary>Channel utilisation <span id="utilStatus">Recorded receiver history</span></summary>
+    <div class="activityControls">
+      <label>Period <select id="utilDays"><option value="1">24 hours</option><option value="7" selected>7 days</option><option value="30">30 days</option><option value="0">All recorded</option></select></label>
+      <span id="utilCoverage"></span>
+    </div>
+    <p class="activityLegend" id="lastRx">Last RX: no observations yet</p>
+    <div class="reportScroll"><table class="utilTable"><thead><tr><th>Channel</th><th>Last RX AWST (all recorded)</th><th>Segments</th><th>RX time</th><th>Utilisation</th><th>Share of RX</th></tr></thead><tbody id="utilRows"></tbody></table></div>
+    <p class="activityLegend">Observed receiver time only. Unidentified traffic is not assigned to any channel. Segments can split when channel changes. Last RX is the latest observed busy time, even outside the selected period.</p>
   </details>
   <section class="history" id="avl" aria-labelledby="avlTitle" hidden>
     <div class="toolbar">

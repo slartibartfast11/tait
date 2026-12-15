@@ -5,6 +5,8 @@ After=local-fs.target
 [Service]
 Type=simple
 DynamicUser=yes
+StateDirectory=tait-panel
+StateDirectoryMode=0700
 WorkingDirectory=/opt/tait
 ExecStart=/opt/tait/.venv/bin/python -m taitd.panel --config /etc/tait/radios.toml --port 8210
 Environment=PYTHONDONTWRITEBYTECODE=1

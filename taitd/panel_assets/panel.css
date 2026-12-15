@@ -206,6 +206,13 @@ td.missing{color:#99a0a4}
 .activityLegend span{display:inline-block;width:12px;height:12px;border-radius:2px;margin-left:5px}
 #activityEmpty{padding:12px 20px;color:var(--quiet)}
 
+.activityControls label{color:var(--quiet);flex:0 0 auto}
+.receiverHistory table{table-layout:auto;min-width:510px}
+.receiverHistory th,.receiverHistory td{width:auto;white-space:nowrap}
+.receiverHistory th:last-child,.receiverHistory td:last-child{width:auto;text-align:right;padding-right:20px}
+.receiverHistory .utilTable{min-width:700px}
+.receiverHistory .utilTable td:nth-child(3){font-weight:normal}
+
 /* Physical control-head styling. The channel selector remains a separate
    web control, and all existing command buttons retain their original IDs. */
 .deck {

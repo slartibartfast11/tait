@@ -224,7 +224,7 @@ function message(text, error = false) {
     el("notice").classList.toggle("error", error);
 }
 function activityChannel(c) {
-    if (!c) return "?";
+    if (!c) return "Unidentified";
     return (c.zone == null ? "" : "Z" + c.zone + "/") + String(c.number);
 }
 function clearActivity(message) {
@@ -256,7 +256,7 @@ function renderActivity(data) {
     const bursts = data.intervals.filter(e => e.state === "busy");
     for (const e of data.intervals) {
         const left = x(e.start), width = x(e.end) - left;
-        const label = activityChannel(e.channel);
+        const label = e.channel ? activityChannel(e.channel) : "?";
         const rect = node("rect", {x:left, y:e.state === "busy" ? 32 : 57, width,
             height:e.state === "busy" ? 45 : 20, class:"activity" + e.state[0].toUpperCase() + e.state.slice(1)});
         node("title", {}, clock.format(new Date(e.start * 1000)) + "–" +
@@ -271,6 +271,7 @@ function renderActivity(data) {
             activityChannel(e.channel), (e.end-e.start).toFixed(2) + " s"]) row.insertCell().textContent = value;
     }
     el("activityEmpty").hidden = bursts.length > 0;
+    el("captureNote").hidden = radios.get(active)?.model !== "TM8100" || !bursts.some(e => !e.channel);
     el("activityStatus").textContent = data.known_seconds > 0 ? "Observed receiver state" : "No known receiver state";
     el("activityStats").textContent = data.known_seconds > 0
         ? (100 * data.busy_seconds/data.known_seconds).toFixed(1) + "% busy · " +
@@ -295,11 +296,58 @@ el("activityWindow").onchange = () => { activityGeneration++; clearActivity("Loa
 el("receiverHistory").ontoggle = refreshActivity;
 setInterval(refreshActivity, 1000);
 
+const utilDate = new Intl.DateTimeFormat("en-AU", {timeZone:"Australia/Perth", dateStyle:"short", timeStyle:"medium", hour12:false});
+const rxDate = stamp => stamp == null ? "—" : utilDate.format(new Date(stamp*1000));
+function duration(seconds) {
+    return seconds >= 3600 ? (seconds/3600).toFixed(2)+" h" :
+        seconds >= 60 ? (seconds/60).toFixed(1)+" min" : seconds.toFixed(2)+" s";
+}
+function clearUtil(message) {
+    el("utilRows").replaceChildren();
+    el("utilStatus").textContent = message;
+    el("utilCoverage").textContent = "";
+    el("lastRx").textContent = "";
+}
+let utilPending = false;
+async function refreshUtil() {
+    if (utilPending || !active || !online || !el("utilisation").open) return;
+    utilPending = true;
+    const key = active, days = el("utilDays").value, generation = activityGeneration;
+    try {
+        const response = await fetch("/utilisation/"+encodeURIComponent(key)+"?days="+days,
+                                      {signal:AbortSignal.timeout(10000),redirect:"error"});
+        if (!response.ok) throw Error("Utilisation unavailable");
+        const data = await response.json();
+        if (active !== key || generation !== activityGeneration || days !== el("utilDays").value || !online) return;
+        const rows = el("utilRows");
+        rows.replaceChildren();
+        const last = data.channels.reduce((a,b) => (b.last_rx||0) > (a?.last_rx||0) ? b : a, null);
+        const label = r => activityChannel(r.channel == null ? null : {number:r.channel,zone:r.zone});
+        el("lastRx").textContent = last ? "Last RX: "+label(last)+" · "+rxDate(last.last_rx) : "Last RX: no observations yet";
+        el("utilStatus").textContent = data.start == null ? "No recorded history" : "From "+rxDate(data.start);
+        el("utilCoverage").textContent = duration(data.known_seconds)+" observed · "+duration(data.busy_seconds)+" RX";
+        for (const r of data.channels) {
+            const row = rows.insertRow();
+            for (const value of [label(r),rxDate(r.last_rx),r.segments,duration(r.seconds),
+                data.known_seconds ? (100*r.seconds/data.known_seconds).toFixed(2)+"%" : "—",
+                data.busy_seconds ? (100*r.seconds/data.busy_seconds).toFixed(1)+"%" : "—"])
+                row.insertCell().textContent = value;
+        }
+    } catch {
+        if (key === active && generation === activityGeneration) clearUtil("Utilisation unavailable");
+    } finally { utilPending = false; }
+}
+el("utilDays").onchange = () => { clearUtil("Loading"); refreshUtil(); };
+el("utilisation").ontoggle = refreshUtil;
+setInterval(refreshUtil, 10000);
+
 function choose(id) {
     active = id;
     activityGeneration++;
     clearActivity("Loading");
+    clearUtil("Loading");
     refreshActivity();
+    refreshUtil();
     window.history.replaceState(null, "", "#" + id);
     el("tune").reset();
     el("filter").value = "";
@@ -387,6 +435,7 @@ function lost() {
     online = false;
     activityGeneration++;
     clearActivity("Connection lost");
+    clearUtil("Connection lost");
     el("tune").reset();
     message("");
     draw();

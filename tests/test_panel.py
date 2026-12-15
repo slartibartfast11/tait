@@ -16,7 +16,7 @@ from unittest.mock import patch
 from fastapi import HTTPException
 
 from taitd.metadata import snapshots
-from taitd.panel import ReceiverActivity, Station, activity_intervals, load_radios, stream
+from taitd.panel import ActivityArchive, ReceiverActivity, Station, activity_intervals, load_radios, stream
 from taitd.reader import Radio
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,6 +62,28 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(data["busy_seconds"], 10)
         self.assertEqual(data["intervals"][1]["channel"]["number"], 7)
         self.assertEqual(data["intervals"][-1]["state"], "unknown")
+
+    def test_archive_persistence_and_unidentified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rx.sqlite3"
+            a = ActivityArchive(path)
+            c = {"channel": 55, "zone": 2, "mode": "selected"}
+            a.observe((100, "receiver.busy", True, c, True))
+            a.advance(102)
+            a.observe((105, "receiver.idle", False, c, True))
+            a.observe((110, "receiver.busy", True, None, True))
+            a.observe((112, "radio.disconnected", None, None, False))
+            a.db.close()
+            b = ActivityArchive(path)
+            b.reset([], (120, "radio.snapshot", False, None, True))
+            result = b.summary(0, 125)
+            self.assertEqual(result["busy_seconds"], 7)
+            self.assertEqual(result["known_seconds"], 17)
+            self.assertEqual(result["channels"][0]["channel"], 55)
+            self.assertEqual(result["channels"][0]["last_rx"], 105)
+            self.assertEqual(result["channels"][0]["segments"], 1)
+            self.assertIsNone(result["channels"][1]["channel"])
+            b.db.close()
 
     def test_config(self):
         path = ROOT / "config/radios.example.toml"
