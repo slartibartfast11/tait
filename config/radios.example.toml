@@ -20,6 +20,8 @@ allow_control = false
 retention_days = 14
 capture_timezone = "Australia/Perth"
 port = 8212
+# Example only. Confirm the programmed scan entry on this radio.
+# scan_target = { selector = 0 }
 capabilities = { receiver_activity = "enabled", channel_reporting = "enabled", display = "unsupported" }
 
 [radio3]

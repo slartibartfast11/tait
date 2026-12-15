@@ -1,0 +1,105 @@
+# Radio console
+
+The optional web control head uses the running radio daemons on the same
+host. It has no serial device access. Closing the browser or stopping the
+panel leaves capture, channel metadata, the uploader and the current radio
+selection alone.
+
+![Simulated TM8200 capturing channel 354 with a previous channel staged for selection](radio-console.png)
+
+This example uses simulated radio traffic. The big digits show reported
+state. The entry fields on the right hold a proposed change.
+
+## Try it on a running installation
+
+Use the Python environment and TOML file from the [daemon setup](deployment.md).
+The daemons need the query and control API from PRs 5 and 6. The panel uses
+the existing dependencies. For a foreground trial from this checkout run
+
+```bash
+cd ~/tait
+.venv/bin/python -m taitd.panel --config /etc/tait/radios.toml
+```
+
+The default listener is IPv4 loopback on port 8210. Use `--port` for an
+alternative. Radio IDs come from the top-level TOML sections. Each section
+needs its own configured daemon port. Offline radios reconnect independently.
+
+On a remote workstation, keep this SSH tunnel open, substituting the
+appropriate login and host.
+
+```bash
+ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:8210:127.0.0.1:8210 grogers@starbase
+```
+
+Open [the radio console](http://127.0.0.1:8210/#radio3). Omit the fragment
+to start on the first control-enabled radio, falling back to the first
+TM8200 or first configured radio. Browser traffic to loopback should
+bypass any proxy. The panel uses direct HTTP connections to the daemons.
+
+**Access** — The local API has no login. Anyone who can reach the loopback
+listeners can use enabled functions, including retuning the audio feed.
+Keep the listeners private and use trusted local accounts. Host, origin and
+target checks protect the browser interface from cross-site requests.
+They do not authenticate local programs. No public web listener is needed.
+
+## AVL reports
+
+Update the daemon and panel together. With `position = "enabled"` in
+capabilities, the console shows up to 30 recent GPS, partial and ANI
+reports per radio, newest first. Open [radio1](http://127.0.0.1:8210/#radio1)
+for 6AR. Received times are Perth processing times, including during
+replay. GPS times come from the unit in UTC. A partial or ANI report
+never inherits an earlier location. Clicking coordinates shares those
+coordinates with OpenStreetMap in a new tab. The console loads no map tiles.
+
+The panel sends all enabled radios' reports to connected browsers, including
+unit IDs and locations. Keep access private. The Broadcastify metadata
+client continues to handle channel changes separately.
+
+## Operating the console
+
+- Choose a radio to show its channel and receiver status. The screen is
+  reconstructed from daemon events. It cannot display radio menus. No
+  LCD or channel queries run on page load.
+- The group number appears while scanning. Channel numbers appear for
+  selections and captures. The RX indication follows carrier activity
+  independently. Dashes mean unknown. A group of zero is a valid value.
+  Position-only and carrier-only radios can have no channel reports.
+- **Read** requests a fresh channel observation if queries are enabled.
+  **Select** changes to the entered channel. A blank TM8200 zone keeps
+  the current zone. Selecting a history arrow only fills the form.
+- **Hold** parks on the current captured channel. **Scan** runs the daemon's
+  `resume` action. It needs a configured scan target and enabled control.
+  It is disabled when already scanning the target (any scan on a TM8100). See [control settings](control.md).
+  A failed or lost reply can follow a successful retune. Check the channel
+  before trying again.
+- Activity shows up to 30 recent channel changes, newest first, in Perth
+  time. The daemon retains a limited event history. On reconnect the
+  panel reloads the available channel records. Short carrier transitions
+  may be combined on screen. The daemon's event stream remains unaffected.
+- Replay is labelled and read-only. The panel disables controls on
+  disconnect. Recheck the state after reconnecting.
+
+## Run under systemd
+
+Stop any foreground panel with Ctrl+C first. On an existing deployment,
+run these commands from the checkout as the normal checkout owner.
+
+```bash
+bash scripts/install-panel
+sudo systemctl enable --now tait-panel
+systemctl status --no-pager tait-panel
+curl --noproxy '*' -fsS http://127.0.0.1:8210/ >/dev/null
+```
+
+The installer copies the panel module, static assets and systemd unit.
+It leaves radio modules, configuration and running services untouched.
+For updates, run the installer again and restart only `tait-panel`.
+Reload the browser after updating. Restart the panel after editing the
+configuration, along with any daemons whose settings changed.
+
+To stop the panel and remove it from boot, use
+`sudo systemctl disable --now tait-panel`. For diagnostics run
+`sudo journalctl -u tait-panel -n 50 --no-pager`. If a radio is offline,
+also check its daemon, configured ID, model and port.

@@ -115,10 +115,6 @@ class Reply:
             return None
         if self.name == "channel":
             channel = decode_channel(self.model, data)
-            if self.model == "TM8100" and re.fullmatch(r"210[0-9]", data):
-                # Some TM8110 units report one-digit IDs in a solicited P04.
-                # Preserve the passive decoder's conservative short-form policy.
-                return {"channel": None, "short_id": data[3:], "match": "ambiguous_short_report"}
             if channel is None:
                 raise ValueError("Unknown channel report layout")
             return {"channel": asdict(channel), "match": "first_channel_report"}

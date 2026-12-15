@@ -4,6 +4,13 @@ The existing feed uses `taitgrab`, `grabserial3.py` and `cddi_channel.php`.
 The experimental `taitd` reader runs separately. Start with offline replay.
 It requires Python 3.11+ and runs from this checkout.
 
+## Web control head
+
+The [radio console](docs/panel.md) shows the configured radios, RX state
+and recent channel activity in Perth time. Run `python -m taitd.panel`
+on an installed host, then open [the local panel](http://127.0.0.1:8210/).
+The guide covers SSH access and optional systemd installation.
+
 ## Optional radio queries
 
 Run `python -m taitd.ctl radio3 watch` to follow channel and receiver
@@ -115,9 +122,10 @@ labels to stdout. No shared-memory files or uploaders are touched.
 
 The decoder checks ASCII progress length and checksum, accepts PTYPE 21
 for the configured model and 05/06 for carrier state, and discards records
-over 4096 bytes until CR or LF. It ignores unknown modes and ambiguous
+over 4096 bytes until CR or LF. TM8100 single-digit selections are decoded
+even when omitted by the legacy PHP script. It ignores other ambiguous
 short TM8100 channel numbers. For a short scan marker the group is unknown.
-Other binary traffic is opaque. SDM decoding is planned separately.
+Other binary traffic stays opaque in the standalone reader.
 
 ## Live bench test on Linux
 
@@ -142,3 +150,24 @@ Ctrl-C stops the reader. A serial disconnect exits with an error.
 Capture is optional, refuses existing files and records the exact byte stream
 without timestamps or rotation. Use a new path in a private directory and
 monitor free space. Replay accepts this format and existing timestamped logs.
+
+## Passive GPS and ANI in taitd.server
+
+With `position = "enabled"` in the radio capabilities (as in the radio1
+example), live and replay feeds decode raw CR-terminated bursts using
+the masks and field order from pos.php. No queries or control are needed.
+
+```sh
+curl -sS 'http://127.0.0.1:8211/api/v1/events/recent?types=position.*,ani.*' | jq
+```
+
+The same filters work on the SSE stream. Each event includes the current
+channel state. A `position.report` carries a nested `position` with a
+four-character unit ID, status, signed decimal degrees, speed in km/h,
+UTC clock and reported day of month. The daemon never infers a month or
+year. Health's `last_position_at` records processing time, including on replay.
+Short GPS bursts produce `position.partial` with available metadata only.
+Short 0x82–0x8F bursts produce `ani.report` with nested `ani`.
+Neither advances position health. Invalid full BCD values are rejected.
+Keep event access private. Unfiltered history and streams on enabled
+radios now include location and unit data.

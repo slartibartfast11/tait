@@ -139,8 +139,9 @@ numbers, screen contents and capture files as private.
   their corresponding queries. Display queries require a configured TM8200.
 - The same PTYPE 21 packet can arrive spontaneously during a channel query.
   The result is marked as an observation. It also updates normal monitoring.
-  A short ambiguous TM8100 ID is reported separately without replacing
-  the passive decoder's label.
+  A TM8110 short selection (for example `p04210960`) is decoded as channel
+  9 in both queries and monitoring. Check the physical display when testing
+  this interpretation on a new radio. A short scan marker has no group ID.
 - Firmware records 00 through 03 are collected until all arrive or there
   is a 400 ms pause between records. Check the missing list on older firmware.
 - A maximum of four requests can be active or waiting per radio. Commands
@@ -156,3 +157,22 @@ numbers, screen contents and capture files as private.
 
 Protocol reference: [Tait MMA-00038-02, April 2007](https://manuals.repeater-builder.com/2007/TM8000/TM8000%20CCDI%20Protocol%20Manual/TM8000%20CCDI%20Protocol%20Manual%20MMA-00038-02.pdf),
 sections 1.8–1.10, especially pages 25, 30, 43 and 47–50.
+
+## Testing TM8110 one-digit readback
+
+The panel installer only copies the web interface. On an existing installation
+with the control API, deploy the decoder separately from the tested checkout.
+
+```bash
+sudo install -m 0644 taitd/ccdi.py taitd/queries.py /opt/tait/taitd/
+sudo systemctl restart tait@radio4
+```
+
+Restart other radios individually when ready to use the new decoder.
+Restart a running panel after editing its TOML permissions.
+Before trying a retune, manually select two different programmed channels
+and run `python -m taitd.ctl radio4 channel --trace` for each. Verify the
+reported numbers against the front panel. The observed frame
+`p04210960` is interpreted as channel 9. If the number stays fixed or the
+radio is actually scanning, keep the traces for investigation. A channel
+query timeout alone cannot identify a licence restriction.

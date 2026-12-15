@@ -34,6 +34,17 @@ class EncodingTests(unittest.TestCase):
         self.assertEqual(goto_frame(12, 1), b"g060100120F\r")
         self.assertEqual(goto_frame(0, 2), b"g0602000011\r")
 
+    def test_tm8100_selector_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "mid.toml"
+            for value in ("selector=0", "selector=true", "selector=1,zone=2,group=1", "selector=-1"):
+                path.write_text('[r]\nname="Mid"\nmodel="TM8100"\ndevice="dummy"\nscan_target={' + value + '}')
+                if value == "selector=0":
+                    self.assertEqual(Radio.load(path, "r").scan_target, {"selector": 0})
+                else:
+                    with self.assertRaises(ValueError):
+                        Radio.load(path, "r")
+
     def test_control_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "radio.toml"
@@ -97,13 +108,89 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await task)["change_sent"])
         self.assertTrue(self.port.writes.empty())
 
-    async def test_ambiguous_short_preflight_blocks_change(self):
+    async def test_tm8110_one_digit_read_and_change(self):
+        self.setup_radio(replace(RADIO, model="TM8100"))
+        task = self.start(channel=2)
+        await self.expect(READ, b".p04210960\r.")  # Live radio4 report
+        await self.expect(b"g01206\r", b".p04210267\r.")  # Simulated change
+        await self.expect(READ, b".p04210267\r.")
+        result = await task
+        self.assertEqual(result["before"]["channel"], 9)
+        self.assertEqual(result["channel"]["channel"], 2)
+        self.assertEqual(result["match"], "observed_target")
+        self.assertEqual([r["channel"]["channel"] for r in self.m.recent(["channel.*"])],
+                         [9, 2])
+
+    async def test_ambiguous_short_capture_blocks_change(self):
         self.setup_radio(replace(RADIO, model="TM8100"))
         task = self.start(channel=23)
-        await self.expect(READ, encode_frame("p", "2101"))
+        await self.expect(READ, encode_frame("p", "2121"))
         with self.assertRaises(QueryError) as err:
             await task
         self.assertFalse(err.exception.change_attempted)
+        self.assertTrue(self.port.writes.empty())
+
+    async def test_tm8100_resume_and_repeat(self):
+        self.setup_radio(replace(RADIO, model="TM8100", scan_target={"selector": 0}))
+        task = self.start("resume")
+        await self.expect(READ, b".p052104331\r.")
+        await self.expect(b"g01008\r", b".")
+        await self.expect(READ, b".p04211068\r.")
+        result = await task
+        self.assertEqual(result["match"], "observed_scan_mode")
+        self.assertIsNone(result["channel"]["group"])
+        task = self.start("resume")
+        await self.expect(READ, b".p04211068\r.")
+        self.assertFalse((await task)["change_sent"])
+        self.assertTrue(self.port.writes.empty())
+
+    async def test_select_zero_uses_configured_scan_and_skips_repeat(self):
+        self.setup_radio(replace(RADIO, model="TM8100", scan_target={"selector": 0}))
+        task = self.start(channel=0)
+        await self.expect(READ, b".p052104331\r.")
+        await self.expect(b"g01008\r", b".p04211068\r.")
+        await self.expect(READ, b".p04211068\r.")
+        result = await task
+        self.assertEqual(result["match"], "observed_scan_mode")
+        self.assertEqual(result["channel"]["mode"], "scanning")
+        task = self.start(channel=0)
+        await self.expect(READ, b".p04211068\r.")
+        self.assertFalse((await task)["change_sent"])
+        self.assertTrue(self.port.writes.empty())
+
+    async def test_zero_without_scan_mapping_is_still_a_channel(self):
+        self.setup_radio(replace(RADIO, model="TM8100"))
+        task = self.start(channel=0)
+        await self.expect(READ, b".p052104331\r.")
+        await self.expect(b"g01008\r", b".")
+        await self.expect(READ, encode_frame("p", "2100"))
+        self.assertEqual((await task)["channel"]["mode"], "selected")
+
+    async def test_selector_is_scoped_to_zone_and_checks_group(self):
+        self.setup_radio(replace(RADIO, scan_target={"zone": 2, "selector": 1, "group": 1}))
+        task = self.start(channel=1, zone=3)
+        await self.expect(READ, PARKED)
+        await self.expect(goto_frame(1, 3), b".")
+        await self.expect(READ, encode_frame("p", "210030001"))
+        self.assertEqual((await task)["channel"]["mode"], "selected")
+        task = self.start(channel=1, zone=2)
+        await self.expect(READ, encode_frame("p", "210030001"))
+        await self.expect(goto_frame(1, 2), b".")
+        await self.expect(READ, SCAN_ZERO)
+        with self.assertRaisesRegex(QueryError, "unverified"):
+            await task
+        task = self.start(channel=1)
+        await self.expect(READ, SCAN)
+        self.assertFalse((await task)["change_sent"])
+
+    async def test_tm8100_resume_rejects_selected(self):
+        self.setup_radio(replace(RADIO, model="TM8100", scan_target={"selector": 0}))
+        task = self.start("resume")
+        await self.expect(READ, b".p052104331\r.")
+        await self.expect(b"g01008\r", b".")
+        await self.expect(READ, encode_frame("p", "2100"))
+        with self.assertRaisesRegex(QueryError, "unverified"):
+            await task
         self.assertTrue(self.port.writes.empty())
 
     async def test_midband_change_without_zone(self):
