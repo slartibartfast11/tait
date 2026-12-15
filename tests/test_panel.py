@@ -4,6 +4,7 @@ import json
 import os
 import select
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,7 @@ class PanelTests(unittest.TestCase):
     def setUp(self):
         self.station = Station("radio3", Radio("VHF Hi", "TM8200", "/unused", port=8213,
                                                allow_control=True, allow_queries=True))
+        self.addCleanup(self.station.activity.close)
         self.station.state.update(connected=True, session="one", query=True, control=True,
                                   channel={"mode": "captured", "zone": 2, "channel": 354, "group": None})
 
@@ -53,6 +55,7 @@ class PanelTests(unittest.TestCase):
 
     def test_activity_fixed_radio_window_and_coverage(self):
         history = ReceiverActivity()
+        self.addCleanup(history.close)
         c = {"channel": 7, "zone": None, "mode": "selected"}
         history.events.extend([(10, "receiver.busy", True, c, True),
                                (20, "receiver.idle", False, c, True),
@@ -62,6 +65,21 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(data["busy_seconds"], 10)
         self.assertEqual(data["intervals"][1]["channel"]["number"], 7)
         self.assertEqual(data["intervals"][-1]["state"], "unknown")
+
+    def test_activity_close_ignores_late_subscriber_events(self):
+        history = ReceiverActivity()
+        self.addCleanup(history.close)
+        item = {"timestamp": "2026-12-15T12:00:00+00:00", "event": "receiver.busy",
+                "busy": True, "channel": None, "connected": True, "source": "serial"}
+        history.append(item)
+        history.close()
+        history.close()
+        history.append(item)
+        history.reset([], item)
+        history.checkpoint()
+        history.offline()
+        with self.assertRaises(sqlite3.ProgrammingError):
+            history.archive.db.execute("SELECT 1")
 
     def test_archive_persistence_and_unidentified(self):
         with tempfile.TemporaryDirectory() as tmp:

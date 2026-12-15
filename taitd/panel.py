@@ -254,6 +254,7 @@ class ReceiverActivity:
         self.lock = threading.Lock()
         self.events = deque(maxlen=ACTIVITY_LIMIT)
         self.archive = ActivityArchive(path)
+        self.closed = False
 
     @staticmethod
     def record(item):
@@ -263,6 +264,8 @@ class ReceiverActivity:
 
     def reset(self, history, snapshot):
         with self.lock:
+            if self.closed:
+                return
             self.events.clear()
             self.events.extend(self.record(item) for item in history)
             self.events.append(self.record(snapshot))
@@ -270,6 +273,8 @@ class ReceiverActivity:
 
     def append(self, item):
         with self.lock:
+            if self.closed:
+                return
             self.events.append(self.record(item))
             self.archive.observe(self.events[-1])
             cutoff = self.events[-1][0] - 3600
@@ -278,14 +283,27 @@ class ReceiverActivity:
 
     def offline(self):
         with self.lock:
-            if self.events and self.events[-1][4]:
+            if not self.closed and self.events and self.events[-1][4]:
                 self.events.append((time.time(), "radio.offline", None, None, False))
                 self.archive.observe(self.events[-1])
 
     def checkpoint(self):
         with self.lock:
-            if self.archive.receiver.value()[0] != "unknown":
+            if not self.closed and self.archive.receiver.value()[0] != "unknown":
                 self.archive.advance(time.time())
+
+    def close(self):
+        # Subscriber threads can still be unwinding an HTTP read at shutdown.
+        # Serialize the final interval and close with their writes, and ignore
+        # any late observations once the archive has been closed.
+        with self.lock:
+            if self.closed:
+                return
+            self.closed = True
+            try:
+                self.archive.observe((time.time(), "radio.offline", None, None, False))
+            finally:
+                self.archive.db.close()
 
     def summary(self, days):
         with self.lock:
@@ -467,12 +485,15 @@ def create_app(radios, state_dir=None):
         try:
             yield
         finally:
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
             for station in stations.values():
                 station.stop.set()
-                station.activity.offline()
+            task.cancel()
+            try:
+                with suppress(asyncio.CancelledError):
+                    await task
+            finally:
+                for station in stations.values():
+                    station.activity.close()
 
     app = FastAPI(lifespan=lifespan, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
