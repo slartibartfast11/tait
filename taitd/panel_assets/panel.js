@@ -1,4 +1,6 @@
 "use strict";
+// Keep all local requests relative to the document directory so the panel
+// works at / or under a reverse-proxy prefix ending in a slash.
 const el = id => document.getElementById(id);
 const radios = new Map(), tabs = new Map(), pending = new Set();
 const modes = {selected:"Selected", captured:"Captured", scanning:"Scanning",
@@ -283,7 +285,7 @@ async function refreshActivity() {
     activityPending = true;
     const key = active, minutes = el("activityWindow").value, generation = activityGeneration;
     try {
-        const response = await fetch("/activity/" + encodeURIComponent(key) + "?minutes=" + minutes,
+        const response = await fetch("./activity/" + encodeURIComponent(key) + "?minutes=" + minutes,
                                      {signal:AbortSignal.timeout(5000), redirect:"error"});
         if (!response.ok) throw Error("Activity unavailable");
         const data = await response.json();
@@ -314,7 +316,7 @@ async function refreshUtil() {
     utilPending = true;
     const key = active, days = el("utilDays").value, generation = activityGeneration;
     try {
-        const response = await fetch("/utilisation/"+encodeURIComponent(key)+"?days="+days,
+        const response = await fetch("./utilisation/"+encodeURIComponent(key)+"?days="+days,
                                       {signal:AbortSignal.timeout(10000),redirect:"error"});
         if (!response.ok) throw Error("Utilisation unavailable");
         const data = await response.json();
@@ -361,7 +363,7 @@ async function send(action, args = {}) {
     message("Waiting for radio…");
     draw();
     try {
-        const response = await fetch("/command/" + key + "/" + action, {
+        const response = await fetch("./command/" + key + "/" + action, {
             method: "POST", headers: {"Content-Type":"application/json", "X-Tait-Radio":key},
             body: JSON.stringify({session:r.session, args, capture:action === "hold" ? r.channel : undefined}),
             signal: AbortSignal.timeout(30000), redirect:"error"
@@ -398,7 +400,7 @@ el("tune").onsubmit = event => {
     send("select", args);
 };
 function connect() {
-    feed = new EventSource("/events");
+    feed = new EventSource("./events");
     watchdog = setTimeout(lost, 18000);
     feed.onmessage = event => {
         clearTimeout(watchdog);

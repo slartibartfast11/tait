@@ -2,6 +2,7 @@ import asyncio
 import http.client
 import json
 import os
+import re
 import select
 import socket
 import sqlite3
@@ -13,6 +14,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urljoin
 
 from fastapi import HTTPException
 
@@ -102,6 +104,26 @@ class PanelTests(unittest.TestCase):
             self.assertEqual(result["channels"][0]["segments"], 1)
             self.assertIsNone(result["channels"][1]["channel"])
             b.db.close()
+
+    def test_panel_urls_support_reverse_proxy_prefix(self):
+        assets = ROOT / "taitd" / "panel_assets"
+        html = (assets / "index.html").read_text()
+        js = (assets / "panel.js").read_text()
+        # Inspect the actual browser request literals, not the backend
+        # route definitions. Root-relative paths would escape /tait/.
+        urls = re.findall(r'<(?:link|script)\b[^>]*\b(?:href|src)="([^"]+)"', html)
+        urls += re.findall(r'\b(?:fetch|EventSource)\(\s*"([^"]+)"', js)
+        self.assertCountEqual(urls, [
+            "./assets/panel.css", "./assets/panel.js", "./events",
+            "./command/", "./activity/", "./utilisation/",
+        ])
+        for prefix in ("/", "/tait/", "/nested/radios/"):
+            page = "https://radio.example.invalid" + prefix
+            for url in urls:
+                with self.subTest(prefix=prefix, url=url):
+                    self.assertEqual(urljoin(page, url), page + url[2:])
+            self.assertEqual(urljoin(page, "#radio3"), page + "#radio3")
+        self.assertIn('window.history.replaceState(null, "", "#" + id)', js)
 
     def test_config(self):
         path = ROOT / "config/radios.example.toml"
