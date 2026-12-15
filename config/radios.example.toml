@@ -3,6 +3,8 @@ name = "6AR"
 model = "TM8100"
 device = "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4100"
 baud = 19200
+retention_days = 14
+capture_timezone = "Australia/Perth"
 port = 8211
 capabilities = { position = "enabled", display = "unsupported" }
 
@@ -11,6 +13,8 @@ name = "VHF Mid"
 model = "TM8100"
 device = "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4101"
 baud = 19200
+retention_days = 14
+capture_timezone = "Australia/Perth"
 port = 8212
 capabilities = { receiver_activity = "enabled", channel_reporting = "enabled", display = "unsupported" }
 
@@ -19,6 +23,8 @@ name = "VHF Hi"
 model = "TM8200"
 device = "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4102"
 baud = 19200
+retention_days = 14
+capture_timezone = "Australia/Perth"
 port = 8213
 capabilities = { receiver_activity = "enabled", channel_reporting = "enabled" }
 
@@ -27,5 +33,7 @@ name = "UHF"
 model = "TM8100"
 device = "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4103"
 baud = 19200
+retention_days = 14
+capture_timezone = "Australia/Perth"
 port = 8214
 capabilities = { receiver_activity = "enabled", display = "unsupported" }

@@ -76,8 +76,8 @@ Disconnect clears the channel, busy state and any incomplete frame.
 Health counters and timestamps cover the process lifetime. The last byte
 and valid progress frame times are independent. The receiver/channel
 timestamps track transitions. Position time remains null until decoding
-is added. A capture write failure stops input and requires a service
-restart after checking storage.
+is added. Single-file capture stops input on write failure. Daily mode keeps
+serving events and reports storage issues under `capture`.
 
 Both event routes support comma-separated `types` such as
 `channel.captured,receiver.busy` or `channel.*,radio.*`. Subscribe to
@@ -101,10 +101,11 @@ device, its dialout permissions and ownership with `fuser` before use.
 Opening a port can change modem control lines. No CCDI commands are sent.
 
 For a manual bench run replace `--replay FILE` with `--live`. Add
-`--capture /private/path/new.bin` to retain exact serial bytes. Capture
-is opt-in, refuses existing files, has no rotation and can include private
-information. The example unit runs without capture. Leave radio1 on its
-existing logger while position reports are needed.
+`--capture /private/path/new.bin` to retain exact serial bytes. This mode
+refuses existing files and has no rotation. For daily retention use
+`--capture-dir /private/radio3` with an existing 0700 directory instead.
+The supplied systemd template enables daily capture. See the
+[deployment guide](deployment.md) before migrating production radios.
 
 For a fresh dedicated installation, copy the application from this checkout
 and create its virtual environment at the final path. Review the example

@@ -1,0 +1,26 @@
+[Unit]
+Description=Tait external metadata uploader
+Wants=network-online.target
+After=network-online.target tait-metadata@radio2.service tait-metadata@radio3.service
+ConditionPathExists=/usr/local/grabserial/update-vps.php
+
+[Service]
+Type=simple
+User=tait-metadata
+WorkingDirectory=/usr/local/grabserial
+# The legacy launcher created all four labels, even on radios without metadata.
+# Exclusive creation leaves populated labels alone during a restart.
+ExecStartPre=/bin/sh -ec 'set -C; for f in 6AR "VHF Mid" "VHF Hi" UHF; do test -e "/run/shm/$$f.log" || : > "/run/shm/$$f.log"; done'
+ExecStart=/usr/bin/php /usr/local/grabserial/update-vps.php
+Restart=always
+RestartSec=10s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/shm
+PrivateTmp=yes
+UMask=0022
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target

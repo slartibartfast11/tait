@@ -4,7 +4,7 @@ import argparse
 import asyncio
 import logging
 import re
-from contextlib import asynccontextmanager, nullcontext, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from pathlib import Path
 
 import serial
@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .monitor import Monitor
+from .recording import DailyCapture
 from .reader import Radio, open_capture
 
 LOG = logging.getLogger("uvicorn.error")
@@ -39,7 +40,9 @@ async def serial_input(monitor, recording, retry=3):
                     chunk = port.read(4096)
                     if not chunk:
                         raise serial.SerialException("Serial device closed")
-                    if recording:
+                    if isinstance(recording, DailyCapture):
+                        recording.write(chunk)
+                    elif recording:
                         try:
                             recording.write(chunk)
                             recording.flush()
@@ -73,22 +76,40 @@ async def supervise(monitor, replay_path, recording):
         monitor.transition("disconnected", str(exc))
 
 
-def create_app(radio_id, radio, *, replay_path=None, capture_path=None):
-    if replay_path is not None and capture_path is not None:
-        raise ValueError("Capture requires live input")
+async def maintain_capture(daily):
+    while True:
+        daily.maintain()
+        await asyncio.sleep(60)
+
+
+async def cancel_task(task):
+    task.cancel()
+    with suppress(asyncio.CancelledError):
+        await task
+
+
+def create_app(radio_id, radio, *, replay_path=None, capture_path=None, capture_dir=None):
+    if sum(p is not None for p in (replay_path, capture_path, capture_dir)) > 1:
+        raise ValueError("Choose one live capture mode or replay alone")
     monitor = Monitor(radio_id, radio, "replay" if replay_path is not None else "serial")
+    daily = None
+    if capture_dir is not None:
+        if not capture_dir.is_dir() or capture_dir.stat().st_mode & 0o077:
+            raise ValueError("Use a dedicated private capture directory (mode 0700)")
+        daily = DailyCapture(capture_dir, radio.retention_days, radio.capture_timezone)
 
     @asynccontextmanager
     async def lifespan(app):
-        # Fail startup if the operator's requested capture cannot be created.
-        with (open_capture(capture_path) if capture_path else nullcontext()) as recording:
+        async with AsyncExitStack() as stack:
+            recording = daily
+            if daily:
+                stack.callback(daily.close)
+                stack.push_async_callback(cancel_task, asyncio.create_task(maintain_capture(daily)))
+            elif capture_path:
+                recording = stack.enter_context(open_capture(capture_path))
             task = asyncio.create_task(supervise(monitor, replay_path, recording))
-            try:
-                yield
-            finally:
-                task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await task
+            stack.push_async_callback(cancel_task, task)
+            yield
 
     app = FastAPI(title="Tait passive monitor", version="1", lifespan=lifespan,
                   docs_url=None, redoc_url=None)
@@ -105,7 +126,9 @@ def create_app(radio_id, radio, *, replay_path=None, capture_path=None):
     @app.get("/api/v1/health")
     async def health():
         code = 503 if monitor.phase in ("starting", "disconnected") else 200
-        return JSONResponse(monitor.health(), status_code=code)
+        data = monitor.health()
+        data["capture"] = daily.health() if daily else {"mode": "single" if capture_path else "off"}
+        return JSONResponse(data, status_code=code)
 
     @app.get("/api/v1/channel")
     async def channel():
@@ -143,6 +166,7 @@ def main():
     source.add_argument("--live", action="store_true")
     source.add_argument("--replay", type=Path)
     parser.add_argument("--capture", type=Path, help="new private binary file for live input")
+    parser.add_argument("--capture-dir", type=Path, help="rotate daily in a private per-radio directory")
     args = parser.parse_args()
     try:
         radio = Radio.load(args.config, args.radio)
@@ -151,7 +175,8 @@ def main():
             parser.error("Configure port or supply --port (1-65535)")
         if args.replay and not args.replay.is_file():
             parser.error("--replay requires an existing regular file")
-        app = create_app(args.radio, radio, replay_path=args.replay, capture_path=args.capture)
+        app = create_app(args.radio, radio, replay_path=args.replay, capture_path=args.capture,
+                         capture_dir=args.capture_dir)
     except (TypeError, ValueError, OSError) as exc:
         parser.error(str(exc))
     uvicorn.run(app, host="127.0.0.1", port=port, workers=1, proxy_headers=False,
