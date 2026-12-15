@@ -199,3 +199,31 @@ To stop the panel and remove it from boot, use
 `sudo systemctl disable --now tait-panel`. For diagnostics run
 `sudo journalctl -u tait-panel -n 50 --no-pager`. If a radio is offline,
 also check its daemon, configured ID, model and port.
+
+## Optional Simoco SRM9000 receiver
+
+The panel can subscribe to the independent [srm9000 daemon](https://github.com/slartibartfast11/srm9000).
+Add to the panel configuration (do not start a tait@simoco instance):
+
+```toml
+[simoco]
+name = "UHF Omni"
+model = "SRM9000"
+port = 8215
+allow_volume_control = true
+capabilities = { receiver_activity = "enabled", channel_reporting = "enabled", display = "unsupported", position = "disabled" }
+```
+
+Volume control also requires the Simoco daemon to advertise controls.volume=true.
+Use the panel's plus/minus buttons; each click requests one verified absolute step.
+No channel controls are enabled. The SRM9030-inspired green display and decorative
+keypad are not an emulation of its actual LCD. The unconfirmed reported number
+during scanning is shown separately, never attributed to a received channel.
+RSSI and flags are refreshed on the selected Simoco tab via a loopback status
+read every five seconds; RSSI does not add utilisation events. All activity and
+utilisation records remain separate by receiver, even when audio is combined.
+
+The Simoco section is panel-only. If another utility enumerates every section
+of the shared radios.toml, use a separate panel config with the four existing
+Tait entries plus the Simoco section and point tait-panel at it. No Tait
+serial service or radio firmware changes are needed.

@@ -12,6 +12,7 @@ import time
 import tomllib
 from collections import deque
 from contextlib import asynccontextmanager, closing, suppress
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -30,12 +31,44 @@ ACTIVITY_BACKFILL = 512
 ACTIVITY_WINDOWS = (1, 5, 15, 60)
 
 
+@dataclass(frozen=True)
+class SimocoPanelRadio:
+    """External MAP27 daemon; never pass this configuration to a CCDI driver."""
+    name: str
+    model: str
+    port: int
+    capabilities: dict
+    allow_volume_control: bool = False
+    allow_queries: bool = False
+    allow_control: bool = False
+
+    @classmethod
+    def load(cls, section):
+        radio = cls(**section)
+        if radio.model != "SRM9000" or not isinstance(radio.name, str) or not radio.name.strip():
+            raise ValueError("Invalid Simoco identity")
+        if type(radio.port) is not int or not 1 <= radio.port <= 65535:
+            raise ValueError("Invalid Simoco port")
+        if type(radio.allow_volume_control) is not bool or radio.allow_queries is not False or radio.allow_control is not False:
+            raise ValueError("Simoco permits only explicit volume control")
+        if not isinstance(radio.capabilities, dict) or any(
+            k not in ("receiver_activity", "channel_reporting", "display", "position")
+            or v not in ("enabled", "disabled", "unsupported", "unknown")
+            for k, v in radio.capabilities.items()
+        ) or radio.capabilities.get("position") == "enabled":
+            raise ValueError("Invalid Simoco capabilities")
+        return radio
+
+
 def load_radios(path, port):
     with path.open("rb") as stream:
-        names = list(tomllib.load(stream))
+        sections = tomllib.load(stream)
+        names = list(sections)
     if not names or any(not re.fullmatch(r"[A-Za-z0-9_-]+", name) for name in names):
         raise ValueError("Expected radio sections with simple IDs")
-    radios = {name: Radio.load(path, name) for name in names}
+    radios = {name: SimocoPanelRadio.load(sections[name])
+              if isinstance(sections[name], dict) and sections[name].get("model") == "SRM9000"
+              else Radio.load(path, name) for name in names}
     ports = [r.port for r in radios.values()]
     if None in ports or len(set(ports)) != len(ports) or port in ports:
         raise ValueError("Each radio and the panel need a distinct port")
@@ -336,7 +369,9 @@ class Station:
 
     def offline(self, phase):
         return dict(self.info, phase=phase, connected=False, channel=None, busy=None,
-                    history=[], reports=[], query=False, control=False, scan=None, session=None)
+                    history=[], reports=[], query=False, control=False, scan=None, session=None,
+                    volume_control=False, volume=None, firmware=None, rssi_dbm=None,
+                    reported_channel=None, flags=None)
 
     def run(self):
         while not self.stop.is_set():
@@ -372,6 +407,13 @@ class Station:
                         _, policy = request_json(self.radio.port, "queries")
                         if policy["radio"] != self.key:
                             raise ValueError("Wrong radio policy")
+                        volume_enabled = False
+                        if self.radio.model == "SRM9000":
+                            _, info = request_json(self.radio.port, "info")
+                            if info.get("radio") != self.key or info.get("model") != self.radio.model:
+                                raise ValueError("Wrong radio info")
+                            volume_enabled = (self.radio.allow_volume_control and
+                                              info.get("controls", {}).get("volume") is True)
                         # The open stream buffers events while history loads.
                         def recent(filters, limit=HISTORY):
                             _, events = request_json(self.radio.port,
@@ -397,7 +439,10 @@ class Station:
                     self.state = dict(self.info, phase=item["phase"], source=item["source"],
                         connected=live, session=session, channel=item["channel"], busy=item["busy"],
                         query=query, control=control, scan=policy.get("scan_target") if control else None,
-                        history=history, reports=reports)
+                        history=history, reports=reports,
+                        volume_control=live and volume_enabled, event_id=item['id'],
+                        **{k: item.get(k) if live else None for k in
+                           ('volume', 'firmware', 'rssi_dbm', 'reported_channel', 'flags')})
 
     def command(self, action, body):
         if not self.lock.acquire(blocking=False):
@@ -406,6 +451,22 @@ class Station:
             state = self.state
             if not state["connected"] or body.get("session") != state["session"]:
                 raise HTTPException(409, "Radio disconnected or restarted. Check its current state.")
+            if action == "volume":
+                if self.radio.model != "SRM9000" or not state.get("volume_control"):
+                    raise HTTPException(403, "Volume control disabled for this radio")
+                args = body.get("args")
+                if (not isinstance(args, dict) or set(args) != {"volume"} or
+                        type(args["volume"]) is not int or not 0 <= args["volume"] <= 31):
+                    raise HTTPException(422, "Expected integer volume 0–31")
+                try:
+                    status, result = request_json(self.radio.port, "control/volume", self.key, args)
+                    if status == 200 and (result.get("radio") != self.key or
+                            result.get("action") != "volume" or result.get("verified") is not True
+                            or result.get("volume") != args["volume"]):
+                        raise ValueError("Unexpected volume reply")
+                    return JSONResponse(result, status_code=status)
+                except (OSError, http.client.HTTPException, ValueError, AttributeError) as exc:
+                    raise HTTPException(502, "No reliable reply. Check volume before retrying.") from exc
             if not state["query"] or (action != "channel" and not state["control"]):
                 raise HTTPException(403, "Command disabled for this radio")
             args = body.get("args")
@@ -537,6 +598,27 @@ def create_app(radios, state_dir=None):
         if days not in (0, 1, 7, 30):
             raise HTTPException(422, "Choose 1, 7, 30 days or 0 for all recorded")
         return stations[key].activity.summary(days)
+
+    @app.get("/diagnostics/{key}")
+    def diagnostics(key: str):
+        station = stations.get(key)
+        if station is None or station.radio.model != "SRM9000":
+            raise HTTPException(404, "No Simoco diagnostics for this radio")
+        state = station.state
+        if not state["connected"]:
+            raise HTTPException(503, "Radio offline")
+        try:
+            _, item = request_json(station.radio.port, "status")
+            if (item.get("radio") != key or item.get("model") != "SRM9000" or
+                    item.get("connected") is not True or item.get("source") != "serial" or
+                    item["id"].split(":")[0] != state["session"] or
+                    station.state.get("session") != state["session"] or not station.state["connected"]):
+                raise ValueError("Stale or incorrect radio status")
+            return {"radio": key, "session": state["session"], "id": item["id"],
+                    **{k: item.get(k) for k in ("rssi_dbm", "volume", "firmware", "flags",
+                                               "reported_channel")}}
+        except (OSError, http.client.HTTPException, ValueError, KeyError, AttributeError) as exc:
+            raise HTTPException(503, "Simoco diagnostics unavailable") from exc
 
     @app.post("/command/{key}/{action}")
     def command(key: str, action: str, body: dict, request: Request):

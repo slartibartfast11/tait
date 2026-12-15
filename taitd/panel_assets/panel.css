@@ -336,3 +336,29 @@ td.missing{color:#99a0a4}
   .faceplate #model {font-size:10px}
   .faceplate .maker {font-size:15px}
 }
+
+/* SRM9030-inspired presentation, not a literal emulation of the head. */
+nav {grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.faceplate[data-model="SRM9000"] {grid-template-columns:minmax(0,1fr) minmax(100px,28%);background:linear-gradient(125deg,#494b4c,#303234);border-radius:18px}
+.faceplate[data-model="SRM9000"] .bezel {border-radius:12px}
+.faceplate[data-model="SRM9000"] .lcd {background:linear-gradient(110deg,#9fc65a,#d1e88a 55%,#b8d66b);color:#27361c;box-shadow:inset 0 2px 10px #495b2580}
+.faceplate[data-model="SRM9000"] #digits {font:700 clamp(30px,5vw,60px)/1 var(--mono);letter-spacing:-.06em;transform:none;padding:0}
+.faceplate[data-model="SRM9000"] #receiver.busy {background:#314b24;color:#deffa5}
+.faceplate[data-model="SRM9000"] .grille,.faceplate[data-model="SRM9000"] .keys {display:none}
+#simocoKeypad {display:grid;gap:9px;align-items:center;justify-items:center}
+.navpad {display:grid;place-items:center;width:40px;height:40px;border-radius:10px;background:#828686;color:#151919;font:30px Arial;border:1px solid #111;box-shadow:inset 0 1px 1px #fff7}
+.dummyKeys {display:grid;grid-template-columns:repeat(3,1fr);gap:5px;width:100%}
+.dummyKeys i {height:17px;border-radius:9px;background:linear-gradient(#a4a7a7,#6b7072);border:1px solid #181a1b;box-shadow:inset 0 1px 1px #fff6}
+.simocoControls {padding:15px 16px;background:linear-gradient(135deg,#383c40,#292c30);border:1px solid #202326;border-radius:13px;display:grid;gap:9px;align-content:start;min-width:0}
+.simocoControls small {color:#c5c9cc;font:11px var(--mono)}
+.volumeRow {display:grid;grid-template-columns:36px 1fr 36px;align-items:center;gap:6px;text-align:center}
+.volumeRow button {border-radius:8px;border:1px solid #111;background:#51565a;color:white;font-size:22px;height:36px}
+.volumeRow button:disabled {opacity:.4}
+#volValue {font:700 26px var(--mono)}
+.simocoData {display:grid;grid-template-columns:1fr auto;gap:5px;margin:0;font:12px var(--mono)}
+.simocoData dt {color:#c4c8ca}
+.simocoData dd {margin:0;text-align:right}
+.simFlags {display:flex;flex-wrap:wrap;gap:4px}
+.simFlags span {font:10px var(--mono);background:#25282a;color:#aeb4b5;border-radius:3px;padding:4px}
+.simFlags .on {background:#36572e;color:#d5f5b4}
+@media(max-width:760px){nav{grid-template-columns:repeat(2,1fr)}.faceplate[data-model="SRM9000"]{grid-template-columns:minmax(0,1fr) 85px}.simocoControls{padding:12px 14px}}

@@ -19,7 +19,7 @@ from urllib.parse import urljoin
 from fastapi import HTTPException
 
 from taitd.metadata import snapshots
-from taitd.panel import ActivityArchive, ReceiverActivity, Station, activity_intervals, load_radios, stream
+from taitd.panel import ActivityArchive, ReceiverActivity, SimocoPanelRadio, Station, activity_intervals, load_radios, stream
 from taitd.reader import Radio
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -115,7 +115,7 @@ class PanelTests(unittest.TestCase):
         urls += re.findall(r'\b(?:fetch|EventSource)\(\s*"([^"]+)"', js)
         self.assertCountEqual(urls, [
             "./assets/panel.css", "./assets/panel.js", "./events",
-            "./command/", "./activity/", "./utilisation/",
+            "./command/", "./activity/", "./utilisation/", "./diagnostics/",
         ])
         for prefix in ("/", "/tait/", "/nested/radios/"):
             page = "https://radio.example.invalid" + prefix
@@ -132,6 +132,39 @@ class PanelTests(unittest.TestCase):
         self.assertFalse(any(r.allow_control for r in radios.values()))
         with self.assertRaises(ValueError):
             load_radios(path, 8213)
+
+    def test_simoco_panel_only_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "radios.toml"
+            path.write_text('[simoco]\nname="UHF Omni"\nmodel="SRM9000"\nport=8215\n'
+                            'allow_volume_control=true\ncapabilities={receiver_activity="enabled"}\n')
+            radio = load_radios(path, 8210)["simoco"]
+            self.assertIsInstance(radio, SimocoPanelRadio)
+            self.assertTrue(radio.allow_volume_control)
+            with self.assertRaises(ValueError):
+                load_radios(path, 8215)
+            with self.assertRaises((TypeError, ValueError)):
+                Radio.load(path, "simoco")
+
+    @patch("taitd.panel.request_json")
+    def test_simoco_volume_command(self, send):
+        station = Station("simoco", SimocoPanelRadio("UHF Omni", "SRM9000", 8215, {}, True))
+        self.addCleanup(station.activity.close)
+        station.state.update(connected=True, session="one", volume_control=True)
+        send.return_value = 200, {"radio":"simoco", "action":"volume", "volume":20, "verified":True}
+        station.command("volume", {"session":"one", "args":{"volume":20}})
+        send.assert_called_once_with(8215, "control/volume", "simoco", {"volume":20})
+        send.reset_mock()
+        for volume in (True, 32, -1, "20"):
+            with self.assertRaises(HTTPException):
+                station.command("volume", {"session":"one", "args":{"volume":volume}})
+        for action in ("select", "channel", "resume"):
+            with self.assertRaises(HTTPException):
+                station.command(action, {"session":"one", "args":{}})
+        station.state["volume_control"] = False
+        with self.assertRaises(HTTPException):
+            station.command("volume", {"session":"one", "args":{"volume":20}})
+        send.assert_not_called()
 
     @patch("taitd.panel.request_json")
     def test_policy_and_stale_capture(self, send):

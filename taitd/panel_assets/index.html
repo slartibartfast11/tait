@@ -56,7 +56,8 @@
       </div>
       <div id="model">TM8000</div>
       <div class="grille" aria-hidden="true"></div>
-      <div class="maker" aria-hidden="true">TAIT</div>
+      <div class="maker" id="maker" aria-hidden="true">TAIT</div>
+      <div id="simocoKeypad" aria-hidden="true" hidden><span class="navpad">✚</span><div class="dummyKeys"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
     </div>
     </div>
     <form id="tune" autocomplete="off">
@@ -67,6 +68,14 @@
       </div>
       <button id="select" disabled type="submit">Select <svg><use href="#arrow"/></svg></button>
     </form>
+    <section id="simocoControls" class="simocoControls" hidden aria-label="Simoco controls and diagnostics">
+      <div class="formhead">Speaker volume</div>
+      <div class="volumeRow"><button id="volDown" type="button" disabled aria-label="Decrease volume">−</button><output id="volValue">—</output><button id="volUp" type="button" disabled aria-label="Increase volume">+</button></div>
+      <small>0–31 · verified radio readback</small>
+      <dl class="simocoData"><dt>Firmware</dt><dd id="simFirmware">—</dd><dt>RSSI</dt><dd id="simRssi">—</dd><dt>Reported number</dt><dd id="simReported">—</dd></dl>
+      <div id="simFlags" class="simFlags" aria-label="Receiver flags"></div>
+      <small id="simFresh">Waiting for telemetry</small>
+    </section>
   </section>
   <div class="strip"><div id="access">Waiting for radio data</div><output id="notice" aria-live="polite"></output></div>
   <details class="history receiverHistory" id="receiverHistory" open>

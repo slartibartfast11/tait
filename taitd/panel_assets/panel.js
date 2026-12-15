@@ -67,7 +67,7 @@ function figures(number, unit, model) {
     if (key === lastNumber) return;
     lastNumber = key;
     el("digits").replaceChildren();
-    if (model === "TM8200") {
+    if (model === "TM8200" || model === "SRM9000") {
         el("digits").textContent = text;
         return;
     }
@@ -180,6 +180,61 @@ function historyRows(r, enabled) {
     }
 }
 
+let diagnostic = null, diagnosticsPending = false;
+async function refreshDiagnostics() {
+    const r = radios.get(active);
+    if (!r || r.model !== "SRM9000" || !connected(r) || diagnosticsPending || pending.has(active)) return;
+    const key = active, session = r.session, generation = activityGeneration;
+    diagnosticsPending = true;
+    try {
+        const response = await fetch("./diagnostics/" + encodeURIComponent(key),
+            {signal:AbortSignal.timeout(5000), redirect:"error"});
+        if (!response.ok) throw Error("Diagnostics unavailable");
+        const data = await response.json();
+        if (active !== key || generation !== activityGeneration || !online ||
+            radios.get(key)?.session !== session || data.session !== session || data.radio !== key) return;
+        diagnostic = data;
+        draw();
+    } catch {
+        if (active === key && generation === activityGeneration) {
+            diagnostic = null;
+            draw();
+        }
+    } finally { diagnosticsPending = false; }
+}
+setInterval(refreshDiagnostics, 5000);
+function simocoDetails(r, available) {
+    const sim = r.model === "SRM9000";
+    el("tune").hidden = sim;
+    el("simocoControls").hidden = !sim;
+    el("simocoKeypad").hidden = !sim;
+    el("maker").textContent = sim ? "SIMOCO" : "TAIT";
+    if (!sim) return;
+    const live = connected(r);
+    const d = diagnostic?.radio === r.radio && diagnostic?.session === r.session &&
+        Number(diagnostic.id.split(":")[1]) >= Number(r.event_id?.split(":")[1] ?? 0) ? diagnostic : r;
+    const value = live ? d.volume : null;
+    const enabled = available && r.volume_control && Number.isInteger(value);
+    el("volValue").textContent = value ?? "—";
+    el("volDown").disabled = !enabled || value <= 0;
+    el("volUp").disabled = !enabled || value >= 31;
+    el("simFirmware").textContent = live ? d.firmware ?? "—" : "—";
+    el("simRssi").textContent = live && Number.isFinite(d.rssi_dbm) ? d.rssi_dbm + " dBm" : "—";
+    el("simReported").textContent = live ? d.reported_channel ?? "—" : "—";
+    el("simFresh").textContent = !live ? "Offline" : d === diagnostic ? "Polled status · 5 s" : "Last event telemetry";
+    const labels = {carrier:"Carrier",ctcss_open:"CTCSS",selcall_open:"Selcall mute open",
+        valid_signal:"Valid signal",scan_vote_multiax:"Group active",stopped:"Stopped",
+        dual_watch:"Dual watch",transmitting:"TX",talkaround:"Talkaround",low_power:"Low power"};
+    el("simFlags").replaceChildren();
+    for (const [key,label] of Object.entries(labels)) {
+        const span = document.createElement("span");
+        const value = live ? d.flags?.[key] : null;
+        span.className = value === true ? "on" : "";
+        span.textContent = label + (value == null ? " ?" : value ? " ON" : " OFF");
+        el("simFlags").append(span);
+    }
+    if (live && r.volume_control) el("access").textContent = "Volume control · Channel monitoring only";
+}
 function draw() {
     drawTabs();
     const r = radios.get(active);
@@ -224,6 +279,7 @@ function draw() {
         !r.control ? "Monitor only · Controls disabled" : r.scan ?
         (scanning ? "Already scanning · " : "Scan target · ") + scanLabel :
         "Scan unavailable · Set scan_target in radios.toml";
+    simocoDetails(r, available);
     reportRows(r);
     historyRows(r, control);
 }
@@ -353,6 +409,7 @@ setInterval(refreshUtil, 10000);
 
 function choose(id) {
     active = id;
+    diagnostic = null;
     activityGeneration++;
     clearActivity("Loading");
     clearUtil("Loading");
@@ -363,6 +420,7 @@ function choose(id) {
     el("filter").value = "";
     message(pending.has(id) ? "Waiting for radio…" : "");
     draw();
+    refreshDiagnostics();
 }
 async function send(action, args = {}) {
     const key = active, r = radios.get(key);
@@ -382,6 +440,12 @@ async function send(action, args = {}) {
             message(typeof data.detail === "string" ? data.detail : "Command failed. Check current channel.", true);
             return;
         }
+        if (action === "volume") {
+            diagnostic = null;
+            message(data.verified ? "Volume " + data.volume + " · verified" : "Volume not verified", !data.verified);
+            noticeTimer = setTimeout(() => message(""), 7000);
+            return;
+        }
         if (action === "select") el("tune").reset();
         const c = data.channel;
         const text = c?.mode === "scanning" ? (c.group == null ? "Scanning" : "Scanning group " + c.group) :
@@ -389,12 +453,22 @@ async function send(action, args = {}) {
         message(text + (c?.zone != null ? " · Zone " + c.zone : ""));
         noticeTimer = setTimeout(() => message(""), 7000);
     } catch {
-        if (key === active) message("Reply lost. Check the channel before retrying.", true);
+        if (key === active) message(action === "volume" ? "Reply lost. Check volume before retrying." : "Reply lost. Check the channel before retrying.", true);
     } finally {
         pending.delete(key);
         draw();
+        if (action === "volume") refreshDiagnostics();
     }
 }
+function volumeStep(delta) {
+    const button = el(delta < 0 ? "volDown" : "volUp");
+    if (button.disabled) return;
+    const level = Number(el("volValue").textContent);
+    if (Number.isInteger(level) && level + delta >= 0 && level + delta <= 31)
+        send("volume", {volume:level + delta});
+}
+el("volDown").onclick = () => volumeStep(-1);
+el("volUp").onclick = () => volumeStep(1);
 el("channel").onclick = () => send("channel");
 el("holdChannel").onclick = () => send("hold");
 el("resume").onclick = () => send("resume");
@@ -425,6 +499,7 @@ function connect() {
             if (!item.reports) item.reports = old?.reports || [];
             if (!item.history) item.history = old?.history || [];
             if (active === item.radio && old && (old.session !== item.session || !item.connected)) {
+                diagnostic = null;
                 el("tune").reset();
                 message("");
             }
@@ -443,6 +518,7 @@ function lost() {
     clearTimeout(watchdog);
     feed.close();
     online = false;
+    diagnostic = null;
     activityGeneration++;
     clearActivity("Connection lost");
     clearUtil("Connection lost");
