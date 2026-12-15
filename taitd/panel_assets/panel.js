@@ -56,13 +56,20 @@ const segments = [
     "M6 40L11 37H37L42 40L37 43H11Z"
 ];
 const masks = [63,6,91,79,102,109,125,7,127,111];
-function figures(number, unit) {
-    const text = number == null ? "--" : String(number).padStart(unit === "GROUP" ? 2 : 3, "0");
+function figures(number, unit, model) {
+    const numericHead = model === "TM8100";
+    const text = number == null ? "--" : numericHead ? String(number).padStart(2, "0") :
+        String(number).padStart(unit === "GROUP" ? 2 : 3, "0");
     el("unit").textContent = unit;
     el("digits").setAttribute("aria-label", number == null ? "No number reported" : unit + " " + number);
-    if (text === lastNumber) return;
-    lastNumber = text;
+    const key = model + "/" + text;
+    if (key === lastNumber) return;
+    lastNumber = key;
     el("digits").replaceChildren();
+    if (model === "TM8200") {
+        el("digits").textContent = text;
+        return;
+    }
     for (const digit of text) {
         const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
         svg.setAttribute("viewBox", "3 0 42 80");
@@ -172,6 +179,15 @@ function draw() {
     const c = (connected(r) || replay(r)) ? r.channel : null;
     const receiver = r.capabilities.receiver_activity === "enabled" || r.busy != null;
     el("model").textContent = r.model;
+    el("faceplate").dataset.model = r.model;
+    // Lamps represent reported live state, not a command request or a replay.
+    const live = connected(r) && !replay(r);
+    const scanLit = live && (c?.mode === "scanning" || c?.mode === "captured");
+    const rxLit = live && r.busy === true;
+    for (const [id, lit, label] of [["scanLamp", scanLit, "Scan"], ["rxLamp", rxLit, "RX"]]) {
+        el(id).classList.toggle("lit", lit);
+        el(id).setAttribute("aria-label", label + (lit ? " active" : " not indicated"));
+    }
     el("name").textContent = r.name;
     el("display").classList.toggle("offline", !connected(r));
     el("receiver").textContent = replay(r) ? "REPLAY" : !connected(r) ? "NO LINK" :
@@ -179,7 +195,7 @@ function draw() {
     el("receiver").classList.toggle("busy", connected(r) && r.busy === true);
     el("mode").textContent = !connected(r) && !replay(r) ? status(r) : modes[c?.mode] || configured(r);
     el("zone").textContent = c?.zone != null ? "ZONE " + String(c.zone).padStart(2, "0") : "";
-    figures(c?.mode === "scanning" ? c.group : c?.channel, !c ? "" : scan(r) ? "GROUP" : "CH");
+    figures(c?.mode === "scanning" ? c.group : c?.channel, !c ? "" : scan(r) ? "GROUP" : "CH", r.model);
     el("channel").disabled = !(available && r.query);
     el("holdChannel").disabled = !(control && c?.mode === "captured" && c.channel != null);
     const scanLabel = !r.scan ? "" : r.model === "TM8100" ? "Selector " + r.scan.selector :
