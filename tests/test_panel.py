@@ -44,7 +44,8 @@ class PanelTests(unittest.TestCase):
             (4, "receiver.busy", True, ch(351), True),
             (6, "channel.captured", True, ch(644), True),
             (8, "receiver.idle", False, ch(644), True),
-            (9, "receiver.busy", True, ch(644), True),
+            (8.5, "channel.scanning", False, {"mode": "scanning", "zone": 2}, True),
+            (9, "receiver.busy", True, {"mode": "scanning", "zone": 2}, True),
             (10, "channel.captured", True, ch(351), True),
             (12, "radio.disconnected", None, None, False),
         ]
@@ -54,6 +55,34 @@ class PanelTests(unittest.TestCase):
                          [(4, 6, 351), (6, 8, 644), (9, 12, 351)])
         self.assertEqual(intervals[-1]["state"], "unknown")
         self.assertEqual(intervals[0]["state"], "unknown")
+
+    def test_capture_labels_each_carrier_burst_until_scanning_resumes(self):
+        captured = {"mode": "captured", "zone": 2, "channel": 644}
+        scanning = {"mode": "scanning", "zone": 2}
+        events = [
+            (1, "channel.captured", False, captured, True),
+            (2, "receiver.busy", True, captured, True),
+            (4, "receiver.idle", False, captured, True),
+            (5, "receiver.busy", True, captured, True),
+            (8, "receiver.idle", False, captured, True),
+            (9, "channel.scanning", False, scanning, True),
+            (10, "receiver.busy", True, scanning, True),
+            (11, "receiver.idle", False, scanning, True),
+        ]
+        expected = [(2, 4, 644), (5, 8, 644), (10, 11, None)]
+        intervals = activity_intervals(events, 0, 12)
+        self.assertEqual([
+            (e["start"], e["end"], (e["channel"] or {}).get("number"))
+            for e in intervals if e["state"] == "busy"
+        ], expected)
+
+        archive = ActivityArchive()
+        with closing(archive.db) as db:
+            for event in events:
+                archive.observe(event)
+            self.assertEqual(db.execute(
+                "SELECT start,end,channel FROM intervals WHERE busy=1 ORDER BY start"
+            ).fetchall(), expected)
 
     def test_late_capture_tags_initial_busy_interval(self):
         channel = {"number": 644, "zone": 2}

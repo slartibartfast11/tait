@@ -94,13 +94,13 @@ def request_json(port, endpoint, radio_id=None, data=None):
 class ReceiverState:
     """Attribution shared by the live graph and durable utilisation."""
     def __init__(self):
-        self.busy = self.channel = self.pending = None
+        self.busy = self.channel = None
         self.busy_since = None
 
     def observe(self, item):
         stamp, kind, observed, c, live = item
         if not live:
-            self.busy = self.channel = self.pending = None
+            self.busy = self.channel = None
             self.busy_since = None
             return
         mode = (c or {}).get("mode")
@@ -108,36 +108,26 @@ class ReceiverState:
                  if mode in ("selected", "captured", "temporary") and c.get("channel") is not None
                  else None)
         if kind.startswith("channel."):
-            if mode == "captured":
-                self.pending = label if self.busy is not True else None
-                if self.busy is True:
-                    self.channel = label
-            else:
-                self.pending = None
-                if self.busy is True:
-                    self.channel = label
             if self.busy is None and observed is not None:
                 self.busy = observed
                 if self.busy is True:
                     self.busy_since = stamp
-                    self.channel = label
-                    self.pending = None
+            if self.busy is True:
+                self.channel = label
         elif kind == "receiver.busy":
             self.busy = True
             self.busy_since = stamp
-            self.channel = (label if mode in ("selected", "temporary") else
-                            self.pending if mode == "captured" else None)
-            self.pending = None
+            # The channel can remain captured through several carrier bursts.
+            self.channel = label
         elif kind.startswith("radio."):
             if observed != self.busy:
                 self.busy = observed
                 self.busy_since = stamp if self.busy is True else None
-                self.channel = label if self.busy is True and mode in ("selected", "temporary") else None
-                self.pending = None
+                self.channel = label if self.busy is True else None
         elif kind == "receiver.idle":
             self.busy = False
             self.busy_since = None
-            self.channel = self.pending = None
+            self.channel = None
 
     def value(self):
         return ("busy", self.channel) if self.busy is True else (
