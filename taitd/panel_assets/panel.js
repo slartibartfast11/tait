@@ -327,7 +327,7 @@ function activityChannel(c) {
     if (!c) return "Unidentified";
     const local = (c.zone == null ? "" : "Z" + c.zone + "/") + String(c.number);
     const entry = mapped(active, c.number, c.zone);
-    return entry ? local + " · " + entry.official + " " + entry.brief : local;
+    return (entry ? local + " · " + entry.official + " " + entry.brief : local) + (c.inferred ? " ≈" : "");
 }
 function clearActivity(message) {
     el("activityChart").replaceChildren();
@@ -370,7 +370,7 @@ function renderActivity(data) {
             node("text", {x:left+width/2, y:25, "text-anchor":"middle", class:"activityTag"}, label);
         } else if (e.state === "busy" && e.channel && width >= String(e.channel.number).length * 7 + 4) {
             node("text", {x:left+width/2, y:25, "text-anchor":"middle", class:"activityTag activityTagCompact"},
-                String(e.channel.number));
+                String(e.channel.number) + (e.channel.inferred ? "≈" : ""));
         }
     }
     for (const e of bursts.slice(-12).reverse()) {
@@ -384,7 +384,7 @@ function renderActivity(data) {
     for (const r of rssis.slice(0,12)) {
         const row = el("rssiRows").insertRow();
         for (const value of [clock.format(new Date(r.start*1000)),
-            activityChannel(r.channel == null ? null : {number:r.channel,zone:r.zone}),
+            activityChannel(r.channel == null ? null : {number:r.channel,zone:r.zone,inferred:r.inferred}),
             r.initial_dbm.toFixed(1),r.average_dbm.toFixed(1),r.min_dbm.toFixed(1),r.peak_dbm.toFixed(1),r.samples,
             r.complete ? "Complete" : "Partial"]) row.insertCell().textContent = value;
     }

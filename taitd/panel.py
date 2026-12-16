@@ -23,6 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .channelmap import DEFAULT, ReloadingMap
+from .correlation import correlate, report as correlation_report
 from .metadata import snapshots
 from .reader import Radio
 
@@ -432,6 +433,15 @@ class ReceiverActivity:
         with self.lock:
             return self.archive.summary(days, time.time())
 
+    def archived_bursts(self, start, end):
+        with self.lock:
+            return [{"start": a, "end": b, "channel": None if ch is None else
+                     {"number": ch, "zone": z}}
+                    for a, b, z, ch in self.archive.db.execute(
+                        "SELECT start,end,zone,channel FROM intervals "
+                        "WHERE busy=1 AND start>=? AND end<=? AND id!=? ORDER BY start",
+                        (start, end, self.archive.row or -1))]
+
     def view(self, minutes, end=None):
         end = time.time() if end is None else end
         start = end - minutes * 60
@@ -687,7 +697,37 @@ def create_app(radios, state_dir=None, channel_map_path=DEFAULT):
             raise HTTPException(404, "Unknown radio")
         if minutes not in ACTIVITY_WINDOWS:
             raise HTTPException(422, "Choose 1, 5, 15 or 60 minutes")
-        return stations[key].activity.view(minutes)
+        data = stations[key].activity.view(minutes)
+        mapping = channel_map.get()
+        linked = {e.link_radio for e in mapping.entries.values() if e.radio == key and e.link_radio}
+        sources = {k: [e for e in stations[k].activity.view(minutes, data["end"])["intervals"]
+                       if e["state"] == "busy"] for k in linked if k in stations}
+        bursts = [e for e in data["intervals"] if e["state"] == "busy"]
+        for b, match in zip(bursts, correlate(key, bursts, sources, mapping)):
+            if match:
+                b["channel"] = match
+        receptions = data["receptions"]
+        candidates = [{"start": r["start"], "end": r["end"], "channel": r["channel"]}
+                      for r in receptions]
+        for r, match in zip(receptions, correlate(key, candidates, sources, mapping)):
+            if match:
+                r.update(channel=match["number"], zone=match["zone"], inferred=True)
+        return data
+
+    @app.get("/correlation/{key}")
+    def correlation(key: str, days: int = 1):
+        if key not in stations:
+            raise HTTPException(404, "Unknown radio")
+        if days not in (1, 7, 30):
+            raise HTTPException(422, "Choose 1, 7 or 30 days")
+        end = time.time()
+        start = end - days * 86400
+        mapping = channel_map.get()
+        linked = {e.link_radio for e in mapping.entries.values() if e.radio == key and e.link_radio}
+        sources = {k: stations[k].activity.archived_bursts(start, end)
+                   for k in linked if k in stations}
+        return correlation_report(key, stations[key].activity.archived_bursts(start, end),
+                                  sources, mapping)
 
     @app.get("/utilisation/{key}")
     def utilisation(key: str, days: int = 7):
