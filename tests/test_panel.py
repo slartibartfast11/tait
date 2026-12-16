@@ -51,9 +51,34 @@ class PanelTests(unittest.TestCase):
         intervals = activity_intervals(events, 0, 15)
         self.assertEqual([(e["start"], e["end"], e["channel"]["number"] if e["channel"] else None)
                           for e in intervals if e["state"] == "busy"],
-                         [(4, 6, 351), (6, 8, 644), (9, 10, None), (10, 12, 351)])
+                         [(4, 6, 351), (6, 8, 644), (9, 12, 351)])
         self.assertEqual(intervals[-1]["state"], "unknown")
         self.assertEqual(intervals[0]["state"], "unknown")
+
+    def test_late_capture_tags_initial_busy_interval(self):
+        channel = {"number": 644, "zone": 2}
+        events = [
+            (100, "radio.connected", None, None, True),
+            (101, "receiver.idle", False, None, True),
+            (110, "receiver.busy", True, None, True),
+            (110.12, "channel.captured", True,
+             {"channel": 644, "zone": 2, "mode": "captured"}, True),
+            (111, "receiver.idle", False, channel, True),
+        ]
+        intervals = activity_intervals(events, 100, 112)
+        busy = [e for e in intervals if e["state"] == "busy"]
+        self.assertEqual([(e["start"], e["end"], e["channel"])
+                          for e in busy], [(110, 111, channel)])
+
+        archive = ActivityArchive()
+        self.addCleanup(archive.db.close)
+        for event in events[:4]:
+            archive.observe(event)
+        archive.advance(110.12)
+        archive.advance(111)
+        row, = archive.db.execute(
+            "SELECT start,end,zone,channel FROM intervals WHERE busy=1")
+        self.assertEqual(row, (110, 111, 2, 644))
 
     def test_activity_fixed_radio_window_and_coverage(self):
         history = ReceiverActivity()

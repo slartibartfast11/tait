@@ -95,11 +95,13 @@ class ReceiverState:
     """Attribution shared by the live graph and durable utilisation."""
     def __init__(self):
         self.busy = self.channel = self.pending = None
+        self.busy_since = None
 
     def observe(self, item):
-        _, kind, observed, c, live = item
+        stamp, kind, observed, c, live = item
         if not live:
             self.busy = self.channel = self.pending = None
+            self.busy_since = None
             return
         mode = (c or {}).get("mode")
         label = ({"number": c["channel"], "zone": c.get("zone")}
@@ -117,20 +119,24 @@ class ReceiverState:
             if self.busy is None and observed is not None:
                 self.busy = observed
                 if self.busy is True:
+                    self.busy_since = stamp
                     self.channel = label
                     self.pending = None
         elif kind == "receiver.busy":
             self.busy = True
+            self.busy_since = stamp
             self.channel = (label if mode in ("selected", "temporary") else
                             self.pending if mode == "captured" else None)
             self.pending = None
         elif kind.startswith("radio."):
             if observed != self.busy:
                 self.busy = observed
+                self.busy_since = stamp if self.busy is True else None
                 self.channel = label if self.busy is True and mode in ("selected", "temporary") else None
                 self.pending = None
         elif kind == "receiver.idle":
             self.busy = False
+            self.busy_since = None
             self.channel = self.pending = None
 
     def value(self):
@@ -160,7 +166,23 @@ def activity_intervals(events, start, end):
         if item[0] > end:
             break
         emit(item[0])
+        before = receiver.value()
         receiver.observe(item)
+        after = receiver.value()
+        if (item[1] == "channel.captured" and before == ("busy", None)
+                and after[0] == "busy" and after[1] is not None
+                and receiver.busy_since is not None
+                and 0 <= item[0] - receiver.busy_since <= 2 and result):
+            previous = result[-1]
+            if (previous["state"] == "busy" and previous["channel"] is None
+                    and previous["end"] == item[0]
+                    and previous["start"] >= receiver.busy_since):
+                previous["channel"] = after[1]
+                if (len(result) > 1 and result[-2]["state"] == "busy"
+                        and result[-2]["channel"] == after[1]
+                        and result[-2]["end"] == previous["start"]):
+                    result[-2]["end"] = previous["end"]
+                    result.pop()
     emit(end)
     return result
 
@@ -264,11 +286,20 @@ class ActivityArchive:
         after = self.receiver.value()
         if before == after:
             return
+        late_capture = (item[1] == "channel.captured" and before == ("busy", None)
+                       and after[0] == "busy" and after[1] is not None
+                       and self.receiver.busy_since is not None
+                       and 0 <= stamp - self.receiver.busy_since <= 2)
         new_receiver = self.receiver
         # advance with the *previous* state, then switch to the new one
         self.receiver = ReceiverState()
         self.receiver.busy = {"busy": True, "idle": False, "unknown": None}[before[0]]
-        self.receiver.channel = before[1]
+        self.receiver.busy_since = new_receiver.busy_since if late_capture else None
+        self.receiver.channel = after[1] if late_capture else before[1]
+        if late_capture and self.row is not None:
+            with self.db:
+                self.db.execute("UPDATE intervals SET zone=?,channel=? WHERE id=? AND busy=1 AND channel IS NULL",
+                                (after[1]["zone"], after[1]["number"], self.row))
         if self.cursor is not None and stamp < self.cursor and self.row is not None:
             with self.db:
                 self.db.execute("UPDATE intervals SET end=MAX(start,?) WHERE id=?", (stamp, self.row))
@@ -276,7 +307,8 @@ class ActivityArchive:
             self.cursor = stamp
         self.advance(stamp)
         self.receiver = new_receiver
-        self.row = None
+        if not late_capture:
+            self.row = None
 
     def reset(self, history, snapshot):
         # Never bridge an unobserved outage or replay already archived
