@@ -1,13 +1,16 @@
 # Combined stereo metadata
 
 The optional independent feed service consumes read-only loopback SSE streams.
-It produces one local UTF-8 title, atomically replaced on change, and never
+It produces one local printable ASCII (7-bit) title, atomically replaced on change, and never
 uploads it. No panel dependency, audio switching, or external credentials.
 
 Copy config/feed.example.toml to /etc/tait/feeds/NAME.toml, change the name
 (which determines NAME.log, case-sensitive) and left/right receiver ID lists.
 Keep the actual channel map and feed config local. The map is optional.
-Existing individual publishers are unaffected.
+Existing individual publishers are unaffected. Accents and common Unicode
+punctuation are normalised for feed titles; unsupported characters and
+control characters are removed or replaced by spaces. Console labels are
+unaffected. The file ends with a single ASCII newline.
 
 First try from the checkout:
     .venv/bin/python -m taitd.feed_metadata --feed /etc/tait/feeds/NAME.toml --debug

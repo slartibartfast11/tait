@@ -8,6 +8,7 @@ import signal
 import threading
 import time
 import tomllib
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +18,20 @@ from .metadata import LIVE, Output, destination, subscribe
 
 LOG = logging.getLogger(__name__)
 ID = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def ascii_title(text):
+    """Printable 7-bit metadata, preserving common punctuation and accents."""
+    text = text.translate(str.maketrans({
+        "\u00b7": "-", "\u2013": "-", "\u2014": "-", "\u2212": "-",
+        "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
+        "\u2026": "...", "\u2248": "~", "\u00df": "ss",
+    }))
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(" " if c.isspace() else c for c in text
+                   if not unicodedata.combining(c))
+    text = "".join(c if 32 <= ord(c) <= 126 else " " for c in text)
+    return " ".join(text.split()) or "Radio feed"
 
 
 @dataclass
@@ -131,8 +146,8 @@ class FeedState:
             if labels:
                 sides.append(prefix + ": " + " + ".join(labels.values()))
         if sides:
-            return " | ".join(sides)
-        return self.name + (" · Scanning" if self.items else " · Receivers unavailable")
+            return ascii_title(" | ".join(sides))
+        return ascii_title(self.name + (" - Scanning" if self.items else " - Receivers unavailable"))
 
 
 def listen(key, radio, events, stop):
@@ -176,7 +191,7 @@ def run(state, mapping, output):
             output.write(state.title(mapping.get(), time.monotonic()))
     finally:
         stop.set()
-        output.write(state.name + " · Receivers unavailable")
+        output.write(ascii_title(state.name + " - Receivers unavailable"))
 
 
 def main():
