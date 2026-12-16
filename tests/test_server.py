@@ -310,6 +310,27 @@ class ServerTests(unittest.TestCase):
             row, = archive.recent_receptions(0, 4000000000)
         self.assertEqual((row["channel"], row["samples"], row["average_dbm"]), (7, 2, -78.4))
 
+    def test_late_capture_report_tags_samples_at_reception_start(self):
+        from dataclasses import replace
+
+        monitor = Monitor("radio3", replace(
+            Radio("VHF Hi", "TM8200", "/unused"),
+            rssi_busy_ms=250))
+        monitor.transition("connected")
+        monitor.feed(b".p0205C9\r")
+        monitor.reception.update(initial_dbm=-101.5, min_dbm=-101.5,
+                                 peak_dbm=-101.5, sum_dbm=-101.5, samples=1)
+        original = monitor.reception
+        monitor.feed(b".p0921202064462\r")
+        self.assertIs(monitor.reception, original)
+        self.assertEqual(monitor.reception["channel"], {"zone": 2, "channel": 644})
+        self.assertEqual(monitor.reception["samples"], 1)
+        self.assertEqual(monitor.recent()[-1]["event"], "channel.captured")
+        monitor.feed(b".p0206C8\r")
+        record = monitor.recent(["receiver.reception"])[0]["reception"]
+        self.assertEqual(record["channel"], {"zone": 2, "channel": 644})
+        self.assertEqual(record["sum_dbm"], -101.5)
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux serial service")
     def test_cli_to_radio_with_interleaved_progress(self):
         master, slave = os.openpty()

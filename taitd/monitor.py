@@ -191,12 +191,19 @@ class Monitor:
                     elif event == "receiver.busy":
                         self.begin_reception()
                     elif event.startswith("channel.") and self.state.busy is True:
-                        if self.reception and self.reception["channel"]["channel"] is None and not self.reception["samples"]:
-                            self.reception["channel"] = {
-                                "zone": self.state.channel.zone if self.state.channel.channel is not None else None,
-                                "channel": self.state.channel.channel,
-                            }
-                        else:
+                        channel = self.state.channel
+                        reception = self.reception
+                        tagged = False
+                        if (channel.mode == "captured" and reception is not None
+                                and reception["channel"]["channel"] is None):
+                            age = (datetime.fromisoformat(self.last_progress)
+                                   - datetime.fromisoformat(reception["start"])).total_seconds()
+                            if 0 <= age <= 2:
+                                reception["channel"] = {
+                                    "zone": channel.zone, "channel": channel.channel,
+                                }
+                                tagged = True
+                        if not tagged:
                             self.finish_reception("channel_change")
                             self.begin_reception()
                 self.publish(event)
