@@ -1,0 +1,21 @@
+[Unit]
+Description=Combined receiver feed metadata for %i
+After=network.target
+
+[Service]
+Type=simple
+User=tait-metadata
+WorkingDirectory=/opt/tait
+ExecStart=/opt/tait/.venv/bin/python -m taitd.feed_metadata --feed /etc/tait/feeds/%i.toml --publish
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/shm
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=multi-user.target
