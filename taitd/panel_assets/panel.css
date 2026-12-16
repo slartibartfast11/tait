@@ -198,6 +198,7 @@ td.missing{color:#99a0a4}
 #activityChart{display:block;width:calc(100% - 32px);height:auto;margin:0 16px;stroke:none;overflow:visible}
 #activityChart text{fill:var(--quiet);font:12px var(--mono);stroke:none}
 #activityChart .activityTag{fill:var(--ink);font-weight:bold}
+#activityChart .activityTagCompact{font-size:10px}
 #activityChart .activityGrid{stroke:var(--line);stroke-width:1}
 #activityChart .activityBusy,.legendBusy{fill:#168753;background:#168753}
 #activityChart .activityIdle,.legendIdle{fill:#d9e6dc;background:#d9e6dc}

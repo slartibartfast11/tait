@@ -345,8 +345,12 @@ function renderActivity(data) {
         node("title", {}, clock.format(new Date(e.start * 1000)) + "–" +
              clock.format(new Date(e.end * 1000)) + " AWST · " + e.state +
              (e.state === "busy" ? " · " + label : "") + " · " + (e.end-e.start).toFixed(2) + " s", rect);
-        if (e.state === "busy" && width >= label.length * 8 + 5)
+        if (e.state === "busy" && width >= label.length * 8 + 5) {
             node("text", {x:left+width/2, y:25, "text-anchor":"middle", class:"activityTag"}, label);
+        } else if (e.state === "busy" && e.channel && width >= String(e.channel.number).length * 7 + 4) {
+            node("text", {x:left+width/2, y:25, "text-anchor":"middle", class:"activityTag activityTagCompact"},
+                String(e.channel.number));
+        }
     }
     for (const e of bursts.slice(-12).reverse()) {
         const row = rows.insertRow();
