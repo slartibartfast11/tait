@@ -219,7 +219,7 @@ class PanelTests(unittest.TestCase):
         urls += re.findall(r'\b(?:fetch|EventSource)\(\s*"([^"]+)"', js)
         self.assertCountEqual(urls, [
             "./assets/panel.css", "./assets/panel.js", "./events",
-            "./command/", "./activity/", "./utilisation/", "./diagnostics/",
+            "./command/", "./activity/", "./utilisation/", "./diagnostics/", "./channel-map",
         ])
         for prefix in ("/", "/tait/", "/nested/radios/"):
             page = "https://radio.example.invalid" + prefix
