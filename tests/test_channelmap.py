@@ -28,6 +28,8 @@ class ChannelMapTests(unittest.TestCase):
             p.write_text("[a]\n3,2,N,B")
             self.assertEqual(loader.get().lookup("a", 3).brief, "B")
             p.write_text("invalid")
-            self.assertEqual(loader.get().lookup("a", 3).brief, "B")
+            with self.assertLogs("taitd.channelmap", level="WARNING") as logs:
+                self.assertEqual(loader.get().lookup("a", 3).brief, "B")
+            self.assertIn("Cannot reload channel map", logs.output[0])
             p.unlink()
             self.assertIsNone(loader.get().lookup("a", 3))
