@@ -29,7 +29,12 @@ Captured channel reports remain displayed through carrier idle until scan
 resumes. Selected or temporary channels are shown only when busy. Linked
 channels with coincident busy transitions can be deduplicated by official ID
 within one stereo group. An unidentified carrier-only receiver has a two
-second fallback hold. Unidentified simultaneous traffic is not silently
+second fallback hold. Generic unidentified labels wait 500 ms from the
+start of receiver activity to allow a native channel report or linked
+channel inference to arrive first. Known labels are not delayed, other
+receivers continue to update, and repeated busy events do not restart the
+grace period. The event loop checks expiry even without new receiver events.
+Unidentified simultaneous traffic is not silently
 assigned the other receiver's channel. Live inference is intentionally more
 conservative than historical correlation; no inference from reconnect snapshots
 or old capture alone. A generic receiver name may temporarily appear alongside

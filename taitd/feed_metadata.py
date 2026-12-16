@@ -18,6 +18,7 @@ from .metadata import LIVE, Output, destination, subscribe
 
 LOG = logging.getLogger(__name__)
 ID = re.compile(r"[A-Za-z0-9_-]+")
+ACQUISITION_GRACE = 0.5
 
 
 def ascii_title(text):
@@ -75,6 +76,7 @@ class FeedState:
     def __init__(self, name, groups, radios):
         self.name, self.groups, self.radios = name, groups, radios
         self.items, self.busy_since, self.last_busy = {}, {}, {}
+        self.acquired_at = {}
 
     def update(self, key, item, now):
         r = self.radios[key]
@@ -83,12 +85,18 @@ class FeedState:
             self.items.pop(key, None)
             self.busy_since.pop(key, None)
             self.last_busy.pop(key, None)
+            self.acquired_at.pop(key, None)
             return
         previous = self.items.get(key)
+        if previous and str(previous.get("id", "")).split(":")[0] != str(item.get("id", "")).split(":")[0]:
+            previous = None
+            self.busy_since.pop(key, None)
+            self.last_busy.pop(key, None)
+            self.acquired_at.pop(key, None)
         self.items[key] = item
         if item.get("busy") is True:
-            if (not previous or previous.get("busy") is not True or
-                    str(previous.get("id", "")).split(":")[0] != str(item.get("id", "")).split(":")[0]):
+            if not previous or previous.get("busy") is not True:
+                self.acquired_at[key] = now
                 # A reconnect snapshot does not reveal when its reception began.
                 self.busy_since[key] = (datetime.fromisoformat(item["timestamp"]).timestamp()
                                         if item.get("event") == "receiver.busy" else None)
@@ -142,7 +150,11 @@ class FeedState:
                     labels[(key, native)] = self.radios[key].name + " Ch " + str(native[0])
                 elif item.get("busy") is True or (self.radios[key].carrier_only and
                         now - self.last_busy.get(key, float("-inf")) <= 2):
-                    labels[(key, "unknown")] = self.radios[key].name
+                    # Allow a native capture or linked observation to arrive before
+                    # publishing the generic label. Repeated busy snapshots do not
+                    # restart the monotonic acquisition clock.
+                    if now - self.acquired_at.get(key, now) >= ACQUISITION_GRACE:
+                        labels[(key, "unknown")] = self.radios[key].name
             if labels:
                 sides.append(prefix + ": " + " + ".join(labels.values()))
         if sides:
@@ -177,7 +189,7 @@ def run(state, mapping, output):
     try:
         while True:
             try:
-                key, item = events.get(timeout=.25)
+                key, item = events.get(timeout=.1)
                 state.update(key, item, time.monotonic())
                 # Coalesce immediately queued state changes from the two streams.
                 for _ in range(100):
