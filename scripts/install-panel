@@ -7,7 +7,7 @@ if [[ ! -x /opt/tait/.venv/bin/python || ! -f /opt/tait/taitd/metadata.py ]]; th
     exit 1
 fi
 sudo install -d -m 0755 /opt/tait/taitd/panel_assets
-sudo install -m 0644 taitd/panel.py /opt/tait/taitd/
+sudo install -m 0644 taitd/panel.py taitd/channelmap.py /opt/tait/taitd/
 sudo install -m 0644 taitd/panel_assets/{index.html,panel.js,panel.css} /opt/tait/taitd/panel_assets/
 sudo install -m 0644 systemd/tait-panel.service /etc/systemd/system/
 sudo systemctl daemon-reload

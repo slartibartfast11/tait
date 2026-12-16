@@ -2,6 +2,22 @@
 // Relative URLs preserve the reverse proxy path prefix.
 const el = id => document.getElementById(id);
 const radios = new Map(), tabs = new Map(), pending = new Set();
+let channelMap = [];
+function mapped(radio, number, zone) {
+    return channelMap.find(e => e.radio === radio && e.local === number && e.zone === zone)
+        || channelMap.find(e => e.radio === radio && e.local === number && e.zone == null);
+}
+async function refreshChannelMap() {
+    try {
+        const response = await fetch("./channel-map", {cache:"no-store"});
+        if (response.ok) {
+            const entries = await response.json();
+            if (Array.isArray(entries)) channelMap = entries;
+        }
+    } catch (_) { /* Existing labels remain available during reconnect. */ }
+}
+refreshChannelMap();
+setInterval(refreshChannelMap, 10000);
 const modes = {selected:"Selected", captured:"Captured", scanning:"Scanning",
                temporary:"Temporary", invalid:"Invalid"};
 const clock = new Intl.DateTimeFormat("en-GB", {timeZone:"Australia/Perth", hour12:false,
@@ -274,7 +290,10 @@ function draw() {
             meter.title += " · Idle median " + r.idle_rssi_db.toFixed(1) + " dB";
     }
     el("mode").textContent = !connected(r) && !replay(r) ? status(r) : modes[c?.mode] || configured(r);
-    el("zone").textContent = c?.zone != null ? "ZONE " + String(c.zone).padStart(2, "0") : "";
+    const entry = c?.mode !== "scanning" ? mapped(active, c?.channel, c?.zone) : null;
+    el("zone").textContent = (c?.zone != null ? "ZONE " + String(c.zone).padStart(2, "0") : "") +
+        (entry ? " · " + entry.official + " " + entry.brief : "");
+    el("zone").title = entry?.name || "";
     figures(c?.mode === "scanning" ? c.group : c?.channel, !c ? "" : scan(r) ? "GROUP" : "CH", r.model);
     el("channel").disabled = !(available && r.query);
     el("holdChannel").disabled = !(control && c?.mode === "captured" && c.channel != null);
@@ -306,7 +325,9 @@ function message(text, error = false) {
 }
 function activityChannel(c) {
     if (!c) return "Unidentified";
-    return (c.zone == null ? "" : "Z" + c.zone + "/") + String(c.number);
+    const local = (c.zone == null ? "" : "Z" + c.zone + "/") + String(c.number);
+    const entry = mapped(active, c.number, c.zone);
+    return entry ? local + " · " + entry.official + " " + entry.brief : local;
 }
 function clearActivity(message) {
     el("activityChart").replaceChildren();

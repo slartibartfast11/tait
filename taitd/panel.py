@@ -22,6 +22,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .channelmap import DEFAULT, ReloadingMap
 from .metadata import snapshots
 from .reader import Radio
 
@@ -619,7 +620,8 @@ async def stream(stations):
         await asyncio.sleep(0.1)
 
 
-def create_app(radios, state_dir=None):
+def create_app(radios, state_dir=None, channel_map_path=DEFAULT):
+    channel_map = ReloadingMap(channel_map_path)
     if state_dir is not None:
         state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     stations = {key: Station(key, radio, state_dir) for key, radio in radios.items()}
@@ -669,6 +671,10 @@ def create_app(radios, state_dir=None):
         if filename not in ("panel.js", "panel.css"):
             raise HTTPException(404)
         return FileResponse(ASSETS / filename)
+
+    @app.get("/channel-map")
+    def channel_names():
+        return channel_map.get().serialise()
 
     @app.get("/events")
     async def events():
@@ -729,6 +735,7 @@ def main():
     parser.add_argument("--config", type=Path, default=Path("/etc/tait/radios.toml"))
     parser.add_argument("--port", type=int, default=8210)
     parser.add_argument("--state-dir", type=Path, default=os.environ.get("STATE_DIRECTORY"))
+    parser.add_argument("--channel-map", type=Path, default=DEFAULT)
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("Invalid panel port")
@@ -736,7 +743,7 @@ def main():
         radios = load_radios(args.config, args.port)
     except (TypeError, ValueError, OSError) as exc:
         parser.error(str(exc))
-    uvicorn.run(create_app(radios, args.state_dir), host="127.0.0.1", port=args.port, proxy_headers=False,
+    uvicorn.run(create_app(radios, args.state_dir, args.channel_map), host="127.0.0.1", port=args.port, proxy_headers=False,
                 timeout_graceful_shutdown=2, access_log=False)
 
 
