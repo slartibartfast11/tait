@@ -299,7 +299,13 @@ class ServerTests(unittest.TestCase):
             time.sleep(0.01)
         os.write(master, b".p0206C8\r")
         self.wait_for("status", "busy", False)
-        reports = self.request("events/recent?types=receiver.reception")[1]
+        deadline = time.monotonic() + 2
+        reports = []
+        while time.monotonic() < deadline:
+            reports = self.request("events/recent?types=receiver.reception")[1]
+            if reports:
+                break
+            time.sleep(0.02)
         self.assertEqual(len(reports), 1)
         path = self.directory / "archive.sqlite3"
         archive = ActivityArchive(path)
@@ -321,14 +327,18 @@ class ServerTests(unittest.TestCase):
         monitor.reception.update(initial_dbm=-101.5, min_dbm=-101.5,
                                  peak_dbm=-101.5, sum_dbm=-101.5, samples=1)
         original = monitor.reception
+        monitor.feed(b".p0206C8\r")
         monitor.feed(b".p0921202064462\r")
         self.assertIs(monitor.reception, original)
         self.assertEqual(monitor.reception["channel"], {"zone": 2, "channel": 644})
         self.assertEqual(monitor.reception["samples"], 1)
         self.assertEqual(monitor.recent()[-1]["event"], "channel.captured")
         monitor.feed(b".p0206C8\r")
-        record = monitor.recent(["receiver.reception"])[0]["reception"]
-        self.assertEqual(record["channel"], {"zone": 2, "channel": 644})
+        self.assertEqual(monitor.recent(["receiver.reception"]), [])
+        record = monitor.reception
+        monitor.finish_reception("idle")
+        saved = monitor.recent(["receiver.reception"])[0]["reception"]
+        self.assertEqual(saved["channel"], {"zone": 2, "channel": 644})
         self.assertEqual(record["sum_dbm"], -101.5)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux serial service")

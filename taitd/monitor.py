@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from collections import deque
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -40,9 +41,11 @@ class Monitor:
         self.idle_samples = deque(maxlen=30)
         self.reception = None
         self.reception_number = 0
+        self.reception_idle_deadline = None
 
     def finish_reception(self, reason):
         reception, self.reception = self.reception, None
+        self.reception_idle_deadline = None
         if reception and reception["samples"]:
             self.publish("receiver.reception", reception=dict(
                 reception, end=now(), complete=reason == "idle", reason=reason))
@@ -59,11 +62,14 @@ class Monitor:
 
     async def sample_rssi(self):
         """Poll through the serial arbiter while the configured interval is active."""
-        clock = asyncio.get_running_loop().time
+        clock = time.monotonic
         last_context = None
         due = 0
         while True:
             wake = self.changed
+            if (self.reception_idle_deadline is not None
+                    and clock() >= self.reception_idle_deadline):
+                self.finish_reception("idle")
             busy = self.state.busy is True
             period = self.radio.rssi_busy_ms if busy else self.radio.rssi_idle_ms
             context = (self.queries.port, busy, self.state.channel, self.reception_number)
@@ -98,6 +104,8 @@ class Monitor:
                             self.publish("signal.rssi")
                     continue
                 delay = min(0.1 if self.queries.depth else 1, max(0.01, due - clock()))
+            if self.reception_idle_deadline is not None:
+                delay = min(delay, max(0.01, self.reception_idle_deadline - clock()))
             try:
                 await asyncio.wait_for(wake.wait(), delay)
             except asyncio.TimeoutError:
@@ -187,9 +195,11 @@ class Monitor:
                     self.idle_samples.clear()
                 if self.radio.rssi_busy_ms:
                     if event == "receiver.idle":
-                        self.finish_reception("idle")
+                        self.reception_idle_deadline = time.monotonic() + 0.5
                     elif event == "receiver.busy":
-                        self.begin_reception()
+                        if self.reception_idle_deadline is None:
+                            self.begin_reception()
+                        self.reception_idle_deadline = None
                     elif event.startswith("channel.") and self.state.busy is True:
                         channel = self.state.channel
                         reception = self.reception
@@ -206,6 +216,16 @@ class Monitor:
                         if not tagged:
                             self.finish_reception("channel_change")
                             self.begin_reception()
+                    elif (event.startswith("channel.") and self.reception_idle_deadline is not None
+                          and self.state.channel.mode == "captured" and self.reception is not None
+                          and self.reception["channel"]["channel"] is None):
+                        age = (datetime.fromisoformat(self.last_progress)
+                               - datetime.fromisoformat(self.reception["start"])).total_seconds()
+                        if 0 <= age <= 2:
+                            self.reception["channel"] = {
+                                "zone": self.state.channel.zone,
+                                "channel": self.state.channel.channel,
+                            }
                 self.publish(event)
         self.rejected += self.reader.rejected - before
 
@@ -230,7 +250,7 @@ class Monitor:
     async def events(self, last_id=None, filters=(), heartbeat=15):
         cursor = self.cursor(last_id)
         initial = not last_id
-        clock = asyncio.get_running_loop().time
+        clock = time.monotonic
         deadline = clock() + heartbeat
         while True:
             # Capture a consistent batch before yielding control to a slow client.
