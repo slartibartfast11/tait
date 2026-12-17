@@ -5,8 +5,9 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-DynamicUser=yes
-RuntimeDirectory=tait-streamstats
+User=tait-streamstats
+Group=tait-streamstats
+RuntimeDirectory=tait-streamstats-public
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
 WorkingDirectory=/opt/tait

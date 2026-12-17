@@ -40,7 +40,8 @@ class StreamStatsTests(unittest.TestCase):
             self.assertEqual(read_stats(path, 1001)["status"], "unavailable")
             path.write_text(json.dumps(sample()))
             self.assertEqual(read_stats(path, 1001)["status"], "ok")
-            self.assertEqual(read_stats(path, 1181)["status"], "stale")
+            self.assertEqual(read_stats(path, 1300)["status"], "ok")
+            self.assertEqual(read_stats(path, 1601)["status"], "stale")
             path.write_bytes(b"x" * (MAX_BYTES + 1))
             self.assertEqual(read_stats(path, 1001)["status"], "unavailable")
 

@@ -283,11 +283,15 @@ sudo systemctl restart tait-panel
 ```
 
 A separate network-capable oneshot service atomically publishes validated
-JSON into `/run/tait-streamstats/streamstats.json`. The loopback-only
+JSON into `/run/tait-streamstats-public/streamstats.json`. The loopback-only
 panel service keeps its existing network sandbox and serves the cache at
 the authenticated, prefix-relative `streamstats` endpoint. The browser
 refreshes every 15 seconds. A failed fetch leaves the last good cache
-in place; source timestamps older than three minutes are marked stale.
+in place; source timestamps older than ten minutes are marked stale (the
+upstream appears to publish at five-minute intervals). The fetcher uses a
+dedicated static, non-login system account created by the installer; a
+preserved DynamicUser runtime directory would be inaccessible to the panel.
+The public runtime directory is readable but writable only by the fetcher.
 The runtime cache does not survive reboot. Check the fetcher with
 `journalctl -u tait-streamstats.service`. The timer is not automatically
 enabled by the installer.

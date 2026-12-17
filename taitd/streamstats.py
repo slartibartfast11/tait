@@ -7,10 +7,10 @@ from pathlib import Path
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 URL = "https://rog-tech.net/streamstats.json"
-CACHE = Path("/run/tait-streamstats/streamstats.json")
+CACHE = Path("/run/tait-streamstats-public/streamstats.json")
 STREAMS = ("warsug", "dfes", "railway")
 MAX_BYTES = 16384
-STALE_SECONDS = 180
+STALE_SECONDS = 600
 
 
 class NoRedirect(HTTPRedirectHandler):
