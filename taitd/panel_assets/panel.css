@@ -365,3 +365,19 @@ nav {grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
 @media(max-width:760px){nav{grid-template-columns:repeat(2,1fr)}.faceplate[data-model="SRM9000"]{grid-template-columns:minmax(0,1fr) 85px}.simocoControls{padding:12px 14px}}
 
 #signalLevel{width:clamp(34px,7vw,70px);height:12px;flex-shrink:0}
+
+/* Operational journal: compact chronological log, not another control head. */
+.journalLink{color:var(--ink);font-weight:600;text-decoration:underline;text-underline-offset:3px;margin-right:18px}
+.journalPage{margin-top:24px;margin-bottom:32px}
+.journalPage .history{margin-top:12px}
+.journalPage .toolbar{flex-wrap:wrap;gap:12px}
+.journalPage table{font-variant-numeric:tabular-nums}
+.journalPage td:first-child{font-family:var(--mono);white-space:nowrap}
+.journalPage td{vertical-align:top}
+.journalPage .journalDate td{font-weight:600;background:#f3f4f2;color:var(--quiet)}
+.journalPage .journalCarrier{font-weight:600}
+.journalPage .journalAVL{font-weight:600;color:#12774c}
+.journalPage .activityLegend{margin-top:12px}
+.journalControls{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.journalControls button{padding:5px 12px;border:1px solid var(--line);border-radius:6px;background:#fff}
+@media(max-width:600px){.journalPage .reportScroll{overflow-x:auto}.journalPage table{min-width:570px}.journalLink{margin-right:10px}.journalPage .toolbar{align-items:flex-start}}
