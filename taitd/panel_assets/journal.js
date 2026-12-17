@@ -46,7 +46,7 @@ function render(data) {
         const details = [];
         if (report) {
             if (report.unit_id != null) details.push("Unit " + report.unit_id);
-            if (report.status != null) details.push(String(report.status));
+            if (report.status != null) details.push("Status " + report.status);
             if (Number.isFinite(report.latitude) && Number.isFinite(report.longitude))
                 details.push(report.latitude.toFixed(5) + ", " + report.longitude.toFixed(5));
             if (Number.isFinite(report.speed_kmh)) details.push(report.speed_kmh.toFixed(1) + " km/h");

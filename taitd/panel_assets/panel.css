@@ -371,13 +371,24 @@ nav {grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
 .journalPage{margin-top:24px;margin-bottom:32px}
 .journalPage .history{margin-top:12px}
 .journalPage .toolbar{flex-wrap:wrap;gap:12px}
-.journalPage table{font-variant-numeric:tabular-nums}
+/* The control-head history has a narrow final action column. Reset those
+   shared table widths and alignment for the journal's actual text columns. */
+.journalPage table{table-layout:fixed;min-width:780px;font-variant-numeric:tabular-nums}
+.journalPage th,.journalPage td{width:auto;height:auto;padding:6px 12px;text-align:left;font-size:13px;line-height:1.4;vertical-align:top}
+.journalPage th{padding-top:9px;padding-bottom:9px;font-size:12px}
+.journalPage th:nth-child(1){width:12%}
+.journalPage th:nth-child(2){width:18%}
+.journalPage th:nth-child(3){width:12%}
+.journalPage th:nth-child(4){width:25%}
+.journalPage th:nth-child(5){width:33%}
 .journalPage td:first-child{font-family:var(--mono);white-space:nowrap}
-.journalPage td{vertical-align:top}
-.journalPage .journalDate td{font-weight:600;background:#f3f4f2;color:var(--quiet)}
+.journalPage td:nth-child(2),.journalPage td:nth-child(4),.journalPage td:last-child{overflow-wrap:anywhere}
+.journalPage td:last-child{font-weight:normal}
+.journalPage tbody tr:not(.journalDate):hover{background:#f7f8f7}
+.journalPage .journalDate td{padding:7px 12px;font-family:inherit;font-weight:600;background:#f3f4f2;color:var(--quiet)}
 .journalPage .journalCarrier{font-weight:600}
 .journalPage .journalAVL{font-weight:600;color:#12774c}
 .journalPage .activityLegend{margin-top:12px}
 .journalControls{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .journalControls button{padding:5px 12px;border:1px solid var(--line);border-radius:6px;background:#fff}
-@media(max-width:600px){.journalPage .reportScroll{overflow-x:auto}.journalPage table{min-width:570px}.journalLink{margin-right:10px}.journalPage .toolbar{align-items:flex-start}}
+@media(max-width:600px){.journalLink{margin-right:10px}.journalPage .toolbar{align-items:flex-start}}
