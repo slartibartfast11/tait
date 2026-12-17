@@ -1,0 +1,22 @@
+[Unit]
+Description=Fetch public radio stream listener counts
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=tait-streamstats
+Group=tait-streamstats
+RuntimeDirectory=tait-streamstats-public
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+WorkingDirectory=/opt/tait
+ExecStart=/opt/tait/.venv/bin/python -m taitd.streamstats
+Environment=PYTHONDONTWRITEBYTECODE=1
+TimeoutStartSec=20s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

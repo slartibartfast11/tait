@@ -7,9 +7,11 @@ if [[ ! -x /opt/tait/.venv/bin/python || ! -f /opt/tait/taitd/metadata.py ]]; th
     exit 1
 fi
 sudo install -d -m 0755 /opt/tait/taitd/panel_assets
-sudo install -m 0644 taitd/panel.py taitd/channelmap.py taitd/correlation.py /opt/tait/taitd/
-sudo install -m 0644 taitd/panel_assets/{index.html,panel.js,panel.css,journal.html,journal.js} /opt/tait/taitd/panel_assets/
-sudo install -m 0644 systemd/tait-panel.service /etc/systemd/system/
+sudo install -m 0644 taitd/panel.py taitd/channelmap.py taitd/correlation.py taitd/streamstats.py /opt/tait/taitd/
+sudo install -m 0644 taitd/panel_assets/{index.html,panel.js,panel.css,journal.html,journal.js,streamstats.js,streamstats.css} /opt/tait/taitd/panel_assets/
+sudo install -m 0644 systemd/tait-panel.service systemd/tait-streamstats.service systemd/tait-streamstats.timer /etc/systemd/system/
+sudo install -D -m 0644 systemd/tait-streamstats.sysusers /etc/sysusers.d/tait-streamstats.conf
+sudo systemd-sysusers /etc/sysusers.d/tait-streamstats.conf
 sudo systemctl daemon-reload
-sudo systemd-analyze verify tait-panel.service
+sudo systemd-analyze verify tait-panel.service tait-streamstats.service tait-streamstats.timer
 echo 'Panel installed. Start with sudo systemctl enable --now tait-panel or restart an existing panel.'
