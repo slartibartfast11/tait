@@ -26,6 +26,7 @@ from .channelmap import DEFAULT, ReloadingMap
 from .correlation import correlate, report as correlation_report
 from .metadata import snapshots
 from .reader import Radio
+from .streamstats import read_stats
 
 ASSETS = Path(__file__).with_name("panel_assets")
 HISTORY = 30
@@ -780,9 +781,13 @@ def create_app(radios, state_dir=None, channel_map_path=DEFAULT):
     def journal_data():
         return journal_view(stations, channel_map.get())
 
+    @app.get("/streamstats")
+    def stream_listener_stats():
+        return read_stats()
+
     @app.get("/assets/{filename}")
     async def asset(filename: str):
-        if filename not in ("panel.js", "panel.css", "journal.js"):
+        if filename not in ("panel.js", "panel.css", "journal.js", "streamstats.js", "streamstats.css"):
             raise HTTPException(404)
         return FileResponse(ASSETS / filename)
 

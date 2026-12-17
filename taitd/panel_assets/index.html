@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tait · Radio console</title>
 <link rel="stylesheet" href="./assets/panel.css">
+<link rel="stylesheet" href="./assets/streamstats.css">
+<script defer src="./assets/streamstats.js"></script>
 <script defer src="./assets/panel.js"></script>
 </head>
 <body>
@@ -24,7 +26,15 @@
   <div class="brand"><span class="logo"><svg><use href="#antenna"/></svg></span><h1>Radio console</h1></div>
   <div class="meta"><a class="journalLink" href="./journal">Journal</a><span id="connection"><i class="led"></i><span id="count">Connecting</span></span>
   <div class="clock"><time id="clocktime">--:--:--</time> AWST</div></div>
-</div></header>
+</div>
+<div class="wrap streamStats" id="streamStats" aria-label="Stream listeners">
+  <span class="streamStatsLabel">Listeners</span>
+  <div class="streamStat"><span>6AR</span><strong id="listeners-warsug">—</strong></div>
+  <div class="streamStat"><span>DFES</span><strong id="listeners-dfes">—</strong></div>
+  <div class="streamStat"><span>Railway</span><strong id="listeners-railway">—</strong></div>
+  <span id="streamStatsStatus" class="streamStatsStatus" role="status">Awaiting stats</span>
+</div>
+</header>
 <main class="wrap">
   <nav aria-label="Select radio" id="radios"></nav>
   <template id="station">
