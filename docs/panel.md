@@ -245,3 +245,22 @@ complete receptions ending in the selected period. Partial receptions
 remain visible in the history. The database stores summaries with Tait
 levels in dB and Simoco levels in dBm. Existing airtime remains available
 when no RSSI measurements exist.
+
+## Operational journal
+
+Open **Journal** in the console header (or the relative `journal` URL).
+It combines all configured receivers into a single newest-first log of actual
+carrier-start events and received AVL/ANI reports in Perth time. Scan changes,
+idle transitions, replay, periodic signal readings and snapshots do not create
+rows. A captured channel arriving within two seconds of an unidentified
+carrier start can fill that row while the carrier remains active. Channel
+names and official numbers use the local channel map; unknown or merely
+cross-receiver inferred channels are not represented as reported facts.
+
+The panel collects entries even without an open browser, keeps up to 500
+per receiver in memory, and returns the latest 500 combined. On reconnection
+it reuses the existing bounded daemon activity and AVL backfill and deduplicates
+by daemon event ID. Older data is not recovered from the utilisation database,
+and AVL is not written to disk. The page refreshes once per second, can be
+paused, and shows receiver availability and stale-data status. It uses the
+same authenticated proxy prefix and sends no radio commands.

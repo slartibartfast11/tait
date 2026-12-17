@@ -455,6 +455,95 @@ class ReceiverActivity:
                 "known_seconds": known, "busy_seconds": busy, "receptions": receptions}
 
 
+class RadioJournal:
+    """Recent actual carrier starts and AVL/ANI reports, not sampled UI state."""
+    LIMIT = 500
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.rows = {}
+        self.active = None
+
+    @staticmethod
+    def channel(item):
+        c = item.get("channel") or {}
+        if c.get("mode") in ("selected", "captured", "temporary") and c.get("channel") is not None:
+            return {"number": c["channel"], "zone": c.get("zone")}
+        return None
+
+    def _observe(self, item):
+        kind = item["event"]
+        if item.get("source") != "serial" or item.get("connected") is not True:
+            self.active = None
+            return
+        identity = item["id"]
+        stamp = datetime.fromisoformat(item["timestamp"]).timestamp()
+        channel = self.channel(item)
+        if kind == "receiver.busy":
+            row = self.rows.get(identity)
+            if row is None:
+                row = {"id": identity, "timestamp": stamp, "event": "carrier", "channel": channel}
+                self.rows[identity] = row
+            self.active = identity
+        elif kind in ("receiver.idle", "channel.scanning", "radio.reset"):
+            self.active = None
+        elif kind == "channel.captured" and self.active is not None and item.get("busy") is True:
+            row = self.rows.get(self.active)
+            if (row and row["channel"] is None and channel is not None
+                    and 0 <= stamp - row["timestamp"] <= 2):
+                self.rows[self.active] = dict(row, channel=channel)
+        elif kind.startswith(("position.", "ani.")):
+            data = item.get("position") or item.get("ani")
+            if isinstance(data, dict):
+                self.rows[identity] = {
+                    "id": identity, "timestamp": stamp,
+                    "event": "AVL" if kind == "position.report" else "ANI" if item.get("ani") else "Partial AVL",
+                    "channel": channel,
+                    "report": {k: data.get(k) for k in ("unit_id", "status", "latitude", "longitude", "speed_kmh")},
+                }
+        if len(self.rows) > self.LIMIT:
+            oldest = min(self.rows, key=lambda k: self.rows[k]["timestamp"])
+            del self.rows[oldest]
+
+    def observe(self, item):
+        with self.lock:
+            self._observe(item)
+
+    def rebuild(self, history, snapshot):
+        with self.lock:
+            self.active = None
+            # The two history queries overlap in time, not event identity.
+            for item in sorted(history, key=lambda e: int(e["id"].split(":")[1])):
+                self._observe(item)
+            self._observe(snapshot)
+
+    def offline(self):
+        with self.lock:
+            self.active = None
+
+    def view(self):
+        with self.lock:
+            return list(self.rows.values())
+
+
+def journal_view(stations, mapping):
+    rows = []
+    for key, station in stations.items():
+        for event in station.journal.view():
+            row = dict(event, radio=key, name=station.info["name"])
+            channel = row["channel"]
+            if channel is not None:
+                entry = mapping.lookup(key, channel["number"], channel.get("zone"))
+                if entry is not None:
+                    row["channel_name"] = entry.name
+                    row["official_channel"] = entry.official
+            rows.append(row)
+    rows.sort(key=lambda r: (r["timestamp"], r["radio"], int(r["id"].split(":")[1])), reverse=True)
+    return {"entries": rows[:RadioJournal.LIMIT],
+            "sources": [{"radio": key, "name": station.info["name"],
+                         "connected": station.state["connected"]} for key, station in stations.items()]}
+
+
 class Station:
     """One subscriber per daemon, shared by all browser sessions."""
 
@@ -467,6 +556,7 @@ class Station:
                      "capabilities": radio.capabilities, "preferred": radio.allow_control}
         self.state = self.offline("connecting")
         self.activity = ReceiverActivity(state_dir / (key + '.sqlite3') if state_dir else None)
+        self.journal = RadioJournal()
 
     def offline(self, phase):
         return dict(self.info, phase=phase, connected=False, channel=None, busy=None,
@@ -479,9 +569,11 @@ class Station:
             try:
                 self.listen()
                 self.activity.offline()
+                self.journal.offline()
                 self.state = self.offline("offline")
             except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
                 self.activity.offline()
+                self.journal.offline()
                 if self.state["phase"] != "offline":
                     self.state = self.offline("offline")
             self.stop.wait(2)
@@ -527,13 +619,17 @@ class Station:
 
                         history = recent("channel.*")
                         reports = recent("position.*,ani.*") if avl else []
-                        self.activity.reset(recent("channel.*,receiver.*,radio.*", ACTIVITY_BACKFILL), item)
+                        activity_history = recent("channel.*,receiver.*,radio.*", ACTIVITY_BACKFILL)
+                        self.activity.reset(activity_history, item)
+                        self.journal.rebuild(activity_history + reports, item)
                     elif avl and item["event"].startswith(("position.", "ani.")):
                         reports = (reports + [item])[-HISTORY:]
                     elif item["event"].startswith("channel."):
                         history = (history + [item])[-HISTORY:]
                     if not rebuilding and item["event"].startswith(("receiver.", "channel.", "radio.")):
                         self.activity.append(item)
+                    if not rebuilding:
+                        self.journal.observe(item)
                     live = item["source"] == "serial" and item["connected"] is True
                     query = (live and self.radio.allow_queries and policy["enabled"]
                              and policy["queries"]["channel"] not in ("unsupported", "unavailable"))
@@ -676,9 +772,17 @@ def create_app(radios, state_dir=None, channel_map_path=DEFAULT):
     async def index():
         return FileResponse(ASSETS / "index.html")
 
+    @app.get("/journal")
+    async def journal_page():
+        return FileResponse(ASSETS / "journal.html")
+
+    @app.get("/journal-data")
+    def journal_data():
+        return journal_view(stations, channel_map.get())
+
     @app.get("/assets/{filename}")
     async def asset(filename: str):
-        if filename not in ("panel.js", "panel.css"):
+        if filename not in ("panel.js", "panel.css", "journal.js"):
             raise HTTPException(404)
         return FileResponse(ASSETS / filename)
 
