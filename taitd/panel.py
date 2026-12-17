@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import http.client
 import json
+import math
 import os
 import sqlite3
 import re
@@ -12,6 +13,7 @@ import time
 import tomllib
 from collections import deque
 from contextlib import asynccontextmanager, closing, suppress
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -20,6 +22,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .channelmap import DEFAULT, ReloadingMap
+from .correlation import correlate, report as correlation_report
 from .metadata import snapshots
 from .reader import Radio
 
@@ -30,12 +34,44 @@ ACTIVITY_BACKFILL = 512
 ACTIVITY_WINDOWS = (1, 5, 15, 60)
 
 
+@dataclass(frozen=True)
+class SimocoPanelRadio:
+    """External MAP27 daemon; never pass this configuration to a CCDI driver."""
+    name: str
+    model: str
+    port: int
+    capabilities: dict
+    allow_volume_control: bool = False
+    allow_queries: bool = False
+    allow_control: bool = False
+
+    @classmethod
+    def load(cls, section):
+        radio = cls(**section)
+        if radio.model != "SRM9000" or not isinstance(radio.name, str) or not radio.name.strip():
+            raise ValueError("Invalid Simoco identity")
+        if type(radio.port) is not int or not 1 <= radio.port <= 65535:
+            raise ValueError("Invalid Simoco port")
+        if type(radio.allow_volume_control) is not bool or radio.allow_queries is not False or radio.allow_control is not False:
+            raise ValueError("Simoco permits only explicit volume control")
+        if not isinstance(radio.capabilities, dict) or any(
+            k not in ("receiver_activity", "channel_reporting", "display", "position")
+            or v not in ("enabled", "disabled", "unsupported", "unknown")
+            for k, v in radio.capabilities.items()
+        ) or radio.capabilities.get("position") == "enabled":
+            raise ValueError("Invalid Simoco capabilities")
+        return radio
+
+
 def load_radios(path, port):
     with path.open("rb") as stream:
-        names = list(tomllib.load(stream))
+        sections = tomllib.load(stream)
+        names = list(sections)
     if not names or any(not re.fullmatch(r"[A-Za-z0-9_-]+", name) for name in names):
         raise ValueError("Expected radio sections with simple IDs")
-    radios = {name: Radio.load(path, name) for name in names}
+    radios = {name: SimocoPanelRadio.load(sections[name])
+              if isinstance(sections[name], dict) and sections[name].get("model") == "SRM9000"
+              else Radio.load(path, name) for name in names}
     ports = [r.port for r in radios.values()]
     if None in ports or len(set(ports)) != len(ports) or port in ports:
         raise ValueError("Each radio and the panel need a distinct port")
@@ -60,44 +96,40 @@ def request_json(port, endpoint, radio_id=None, data=None):
 class ReceiverState:
     """Attribution shared by the live graph and durable utilisation."""
     def __init__(self):
-        self.busy = self.channel = self.pending = None
+        self.busy = self.channel = None
+        self.busy_since = None
 
     def observe(self, item):
-        _, kind, observed, c, live = item
+        stamp, kind, observed, c, live = item
         if not live:
-            self.busy = self.channel = self.pending = None
+            self.busy = self.channel = None
+            self.busy_since = None
             return
         mode = (c or {}).get("mode")
         label = ({"number": c["channel"], "zone": c.get("zone")}
                  if mode in ("selected", "captured", "temporary") and c.get("channel") is not None
                  else None)
         if kind.startswith("channel."):
-            if mode == "captured":
-                self.pending = label if self.busy is not True else None
-                if self.busy is True:
-                    self.channel = label
-            else:
-                self.pending = None
-                if self.busy is True:
-                    self.channel = label
             if self.busy is None and observed is not None:
                 self.busy = observed
                 if self.busy is True:
-                    self.channel = label
-                    self.pending = None
+                    self.busy_since = stamp
+            if self.busy is True:
+                self.channel = label
         elif kind == "receiver.busy":
             self.busy = True
-            self.channel = (label if mode in ("selected", "temporary") else
-                            self.pending if mode == "captured" else None)
-            self.pending = None
+            self.busy_since = stamp
+            # The channel can remain captured through several carrier bursts.
+            self.channel = label
         elif kind.startswith("radio."):
             if observed != self.busy:
                 self.busy = observed
-                self.channel = label if self.busy is True and mode in ("selected", "temporary") else None
-                self.pending = None
+                self.busy_since = stamp if self.busy is True else None
+                self.channel = label if self.busy is True else None
         elif kind == "receiver.idle":
             self.busy = False
-            self.channel = self.pending = None
+            self.busy_since = None
+            self.channel = None
 
     def value(self):
         return ("busy", self.channel) if self.busy is True else (
@@ -126,7 +158,23 @@ def activity_intervals(events, start, end):
         if item[0] > end:
             break
         emit(item[0])
+        before = receiver.value()
         receiver.observe(item)
+        after = receiver.value()
+        if (item[1] == "channel.captured" and before == ("busy", None)
+                and after[0] == "busy" and after[1] is not None
+                and receiver.busy_since is not None
+                and 0 <= item[0] - receiver.busy_since <= 2 and result):
+            previous = result[-1]
+            if (previous["state"] == "busy" and previous["channel"] is None
+                    and previous["end"] == item[0]
+                    and previous["start"] >= receiver.busy_since):
+                previous["channel"] = after[1]
+                if (len(result) > 1 and result[-2]["state"] == "busy"
+                        and result[-2]["channel"] == after[1]
+                        and result[-2]["end"] == previous["start"]):
+                    result[-2]["end"] = previous["end"]
+                    result.pop()
     emit(end)
     return result
 
@@ -147,10 +195,60 @@ class ActivityArchive:
                 busy INTEGER NOT NULL, zone INTEGER, channel INTEGER
             );
             CREATE INDEX IF NOT EXISTS interval_end ON intervals(end);
+            CREATE TABLE IF NOT EXISTS receptions (
+                event_id TEXT PRIMARY KEY, start REAL NOT NULL, end REAL NOT NULL,
+                zone INTEGER, channel INTEGER, initial_dbm INTEGER NOT NULL,
+                min_dbm INTEGER NOT NULL, peak_dbm INTEGER NOT NULL,
+                sum_dbm INTEGER NOT NULL, samples INTEGER NOT NULL,
+                complete INTEGER NOT NULL, reason TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS reception_end ON receptions(end);
         """)
         self.receiver = ReceiverState()
         self.cursor = None
         self.row = None
+
+    def record_reception(self, item):
+        """Archive an RF summary independently of observed airtime intervals."""
+        if item.get("event") != "receiver.reception" or item.get("source") != "serial":
+            return
+        try:
+            r = item["reception"]
+            identity = item["id"]
+            start = datetime.fromisoformat(r["start"]).timestamp()
+            end = datetime.fromisoformat(r["end"]).timestamp()
+            channel, zone = r["channel"]["channel"], r["channel"]["zone"]
+            initial, minimum, peak, total, count = (r[k] for k in
+                ("initial_dbm", "min_dbm", "peak_dbm", "sum_dbm", "samples"))
+            if (not isinstance(identity, str) or not identity or len(identity) > 128
+                    or not math.isfinite(start) or not math.isfinite(end) or end < start
+                    or any(v is not None and (type(v) is not int or not 0 <= v <= 65535)
+                           for v in (channel, zone))
+                    or type(count) is not int
+                    or any(type(v) not in (int, float) or not math.isfinite(v)
+                           for v in (initial, minimum, peak, total))
+                    or not 1 <= count <= 100000000
+                    or not -3276.8 <= minimum <= initial <= peak <= 3276.7
+                    or not minimum * count - 1e-6 <= total <= peak * count + 1e-6
+                    or type(r["complete"]) is not bool
+                    or r["reason"] not in ("idle", "channel_change", "tx", "link_lost")):
+                return
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return
+        with self.db:
+            self.db.execute("""INSERT OR IGNORE INTO receptions
+                (event_id,start,end,zone,channel,initial_dbm,min_dbm,peak_dbm,sum_dbm,samples,complete,reason)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (identity,start,end,zone,channel,initial,minimum,peak,total,count,int(r["complete"]),r["reason"]))
+
+    def recent_receptions(self, start, end):
+        # Whole-burst summaries, not clipped samples. Include bursts ending in the window.
+        return [{"start":a,"end":b,"zone":z,"channel":ch,"initial_dbm":i,
+                 "min_dbm":lo,"peak_dbm":hi,"average_dbm":total/n,"samples":n,
+                 "complete":bool(complete),"reason":reason}
+                for a,b,z,ch,i,lo,hi,total,n,complete,reason in self.db.execute(
+                    """SELECT start,end,zone,channel,initial_dbm,min_dbm,peak_dbm,sum_dbm,samples,complete,reason
+                       FROM receptions WHERE end>=? AND end<=? ORDER BY end DESC LIMIT 100""", (start,end))]
 
     def advance(self, stamp):
         if self.cursor is None:
@@ -180,11 +278,20 @@ class ActivityArchive:
         after = self.receiver.value()
         if before == after:
             return
+        late_capture = (item[1] == "channel.captured" and before == ("busy", None)
+                       and after[0] == "busy" and after[1] is not None
+                       and self.receiver.busy_since is not None
+                       and 0 <= stamp - self.receiver.busy_since <= 2)
         new_receiver = self.receiver
         # advance with the *previous* state, then switch to the new one
         self.receiver = ReceiverState()
         self.receiver.busy = {"busy": True, "idle": False, "unknown": None}[before[0]]
-        self.receiver.channel = before[1]
+        self.receiver.busy_since = new_receiver.busy_since if late_capture else None
+        self.receiver.channel = after[1] if late_capture else before[1]
+        if late_capture and self.row is not None:
+            with self.db:
+                self.db.execute("UPDATE intervals SET zone=?,channel=? WHERE id=? AND busy=1 AND channel IS NULL",
+                                (after[1]["zone"], after[1]["number"], self.row))
         if self.cursor is not None and stamp < self.cursor and self.row is not None:
             with self.db:
                 self.db.execute("UPDATE intervals SET end=MAX(start,?) WHERE id=?", (stamp, self.row))
@@ -192,7 +299,8 @@ class ActivityArchive:
             self.cursor = stamp
         self.advance(stamp)
         self.receiver = new_receiver
-        self.row = None
+        if not late_capture:
+            self.row = None
 
     def reset(self, history, snapshot):
         # Never bridge an unobserved outage or replay already archived
@@ -239,6 +347,19 @@ class ActivityArchive:
                 if tail and (self.row is None or not row["segments"]):
                     row["segments"] += 1
                 row["last_rx"] = end
+        for zone, channel, total, count, peak, minimum in self.db.execute(
+            """SELECT zone,channel,SUM(sum_dbm),SUM(samples),MAX(peak_dbm),MIN(min_dbm)
+               FROM receptions WHERE complete=1 AND end>=? AND end<=?
+               GROUP BY zone,channel""", (start,end)):
+            row = rows.setdefault((zone,channel), {"zone":zone,"channel":channel,"seconds":0,
+                                                    "segments":0,"last_rx":None})
+            row.update(average_rssi_dbm=total/count, rssi_samples=count,
+                       peak_rssi_dbm=peak, min_rssi_dbm=minimum)
+        for row in rows.values():
+            row.setdefault("average_rssi_dbm", None)
+            row.setdefault("rssi_samples", 0)
+            row.setdefault("peak_rssi_dbm", None)
+            row.setdefault("min_rssi_dbm", None)
         earliest = self.db.execute("SELECT MIN(start) FROM intervals").fetchone()[0]
         if earliest is None:
             earliest = self.cursor
@@ -270,6 +391,8 @@ class ReceiverActivity:
             self.events.extend(self.record(item) for item in history)
             self.events.append(self.record(snapshot))
             self.archive.reset(list(self.events)[:-1], self.events[-1])
+            for item in (*history, snapshot):
+                self.archive.record_reception(item)
 
     def append(self, item):
         with self.lock:
@@ -277,6 +400,7 @@ class ReceiverActivity:
                 return
             self.events.append(self.record(item))
             self.archive.observe(self.events[-1])
+            self.archive.record_reception(item)
             cutoff = self.events[-1][0] - 3600
             while len(self.events) > 1 and self.events[1][0] < cutoff:
                 self.events.popleft()
@@ -309,16 +433,115 @@ class ReceiverActivity:
         with self.lock:
             return self.archive.summary(days, time.time())
 
+    def archived_bursts(self, start, end):
+        with self.lock:
+            return [{"start": a, "end": b, "channel": None if ch is None else
+                     {"number": ch, "zone": z}}
+                    for a, b, z, ch in self.archive.db.execute(
+                        "SELECT start,end,zone,channel FROM intervals "
+                        "WHERE busy=1 AND start>=? AND end<=? AND id!=? ORDER BY start",
+                        (start, end, self.archive.row or -1))]
+
     def view(self, minutes, end=None):
         end = time.time() if end is None else end
         start = end - minutes * 60
         with self.lock:
             events = list(self.events)
+            receptions = self.archive.recent_receptions(start, end)
         intervals = activity_intervals(events, start, end)
         known = sum(e["end"] - e["start"] for e in intervals if e["state"] != "unknown")
         busy = sum(e["end"] - e["start"] for e in intervals if e["state"] == "busy")
         return {"start": start, "end": end, "intervals": intervals,
-                "known_seconds": known, "busy_seconds": busy}
+                "known_seconds": known, "busy_seconds": busy, "receptions": receptions}
+
+
+class RadioJournal:
+    """Recent actual carrier starts and AVL/ANI reports, not sampled UI state."""
+    LIMIT = 500
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.rows = {}
+        self.active = None
+
+    @staticmethod
+    def channel(item):
+        c = item.get("channel") or {}
+        if c.get("mode") in ("selected", "captured", "temporary") and c.get("channel") is not None:
+            return {"number": c["channel"], "zone": c.get("zone")}
+        return None
+
+    def _observe(self, item):
+        kind = item["event"]
+        if item.get("source") != "serial" or item.get("connected") is not True:
+            self.active = None
+            return
+        identity = item["id"]
+        stamp = datetime.fromisoformat(item["timestamp"]).timestamp()
+        channel = self.channel(item)
+        if kind == "receiver.busy":
+            row = self.rows.get(identity)
+            if row is None:
+                row = {"id": identity, "timestamp": stamp, "event": "carrier", "channel": channel}
+                self.rows[identity] = row
+            self.active = identity
+        elif kind in ("receiver.idle", "channel.scanning", "radio.reset"):
+            self.active = None
+        elif kind == "channel.captured" and self.active is not None and item.get("busy") is True:
+            row = self.rows.get(self.active)
+            if (row and row["channel"] is None and channel is not None
+                    and 0 <= stamp - row["timestamp"] <= 2):
+                self.rows[self.active] = dict(row, channel=channel)
+        elif kind.startswith(("position.", "ani.")):
+            data = item.get("position") or item.get("ani")
+            if isinstance(data, dict):
+                self.rows[identity] = {
+                    "id": identity, "timestamp": stamp,
+                    "event": "AVL" if kind == "position.report" else "ANI" if item.get("ani") else "Partial AVL",
+                    "channel": channel,
+                    "report": {k: data.get(k) for k in ("unit_id", "status", "latitude", "longitude", "speed_kmh")},
+                }
+        if len(self.rows) > self.LIMIT:
+            oldest = min(self.rows, key=lambda k: self.rows[k]["timestamp"])
+            del self.rows[oldest]
+
+    def observe(self, item):
+        with self.lock:
+            self._observe(item)
+
+    def rebuild(self, history, snapshot):
+        with self.lock:
+            self.active = None
+            # The two history queries overlap in time, not event identity.
+            for item in sorted(history, key=lambda e: int(e["id"].split(":")[1])):
+                self._observe(item)
+            self._observe(snapshot)
+
+    def offline(self):
+        with self.lock:
+            self.active = None
+
+    def view(self):
+        with self.lock:
+            return list(self.rows.values())
+
+
+def journal_view(stations, mapping):
+    rows = []
+    for key, station in stations.items():
+        for event in station.journal.view():
+            row = dict(event, radio=key, name=station.info["name"])
+            channel = row["channel"]
+            if channel is not None:
+                entry = mapping.lookup(key, channel["number"], channel.get("zone"))
+                if entry is not None:
+                    row["channel_name"] = entry.name
+                    row["official_channel"] = entry.official
+            rows.append(row)
+    rows.sort(key=lambda r: (r["timestamp"], r["radio"], int(r["id"].split(":")[1])), reverse=True)
+    return {"entries": rows[:RadioJournal.LIMIT],
+            "sources": [{"radio": key, "name": station.info["name"],
+                         "connected": station.state["connected"]} for key, station in stations.items()]}
 
 
 class Station:
@@ -333,19 +556,24 @@ class Station:
                      "capabilities": radio.capabilities, "preferred": radio.allow_control}
         self.state = self.offline("connecting")
         self.activity = ReceiverActivity(state_dir / (key + '.sqlite3') if state_dir else None)
+        self.journal = RadioJournal()
 
     def offline(self, phase):
         return dict(self.info, phase=phase, connected=False, channel=None, busy=None,
-                    history=[], reports=[], query=False, control=False, scan=None, session=None)
+                    history=[], reports=[], query=False, control=False, scan=None, session=None,
+                    volume_control=False, volume=None, firmware=None, rssi_dbm=None,
+                    reported_channel=None, flags=None, rx_rssi=None)
 
     def run(self):
         while not self.stop.is_set():
             try:
                 self.listen()
                 self.activity.offline()
+                self.journal.offline()
                 self.state = self.offline("offline")
             except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
                 self.activity.offline()
+                self.journal.offline()
                 if self.state["phase"] != "offline":
                     self.state = self.offline("offline")
             self.stop.wait(2)
@@ -354,6 +582,8 @@ class Station:
         with closing(http.client.HTTPConnection("127.0.0.1", self.radio.port, timeout=35)) as conn:
             avl = self.radio.capabilities.get("position") == "enabled"
             types = "channel.*,receiver.*,radio.*" + (",position.*,ani.*" if avl else "")
+            if self.radio.model != "SRM9000" and (self.radio.rssi_idle_ms or self.radio.rssi_busy_ms):
+                types += ",signal.*"
             conn.request("GET", "/api/v1/events?types=" + types,
                          headers={"Accept": "text/event-stream"})
             with conn.getresponse() as response:
@@ -372,6 +602,13 @@ class Station:
                         _, policy = request_json(self.radio.port, "queries")
                         if policy["radio"] != self.key:
                             raise ValueError("Wrong radio policy")
+                        volume_enabled = False
+                        if self.radio.model == "SRM9000":
+                            _, info = request_json(self.radio.port, "info")
+                            if info.get("radio") != self.key or info.get("model") != self.radio.model:
+                                raise ValueError("Wrong radio info")
+                            volume_enabled = (self.radio.allow_volume_control and
+                                              info.get("controls", {}).get("volume") is True)
                         # The open stream buffers events while history loads.
                         def recent(filters, limit=HISTORY):
                             _, events = request_json(self.radio.port,
@@ -382,13 +619,17 @@ class Station:
 
                         history = recent("channel.*")
                         reports = recent("position.*,ani.*") if avl else []
-                        self.activity.reset(recent("channel.*,receiver.*,radio.*", ACTIVITY_BACKFILL), item)
+                        activity_history = recent("channel.*,receiver.*,radio.*", ACTIVITY_BACKFILL)
+                        self.activity.reset(activity_history, item)
+                        self.journal.rebuild(activity_history + reports, item)
                     elif avl and item["event"].startswith(("position.", "ani.")):
                         reports = (reports + [item])[-HISTORY:]
                     elif item["event"].startswith("channel."):
                         history = (history + [item])[-HISTORY:]
                     if not rebuilding and item["event"].startswith(("receiver.", "channel.", "radio.")):
                         self.activity.append(item)
+                    if not rebuilding:
+                        self.journal.observe(item)
                     live = item["source"] == "serial" and item["connected"] is True
                     query = (live and self.radio.allow_queries and policy["enabled"]
                              and policy["queries"]["channel"] not in ("unsupported", "unavailable"))
@@ -397,7 +638,10 @@ class Station:
                     self.state = dict(self.info, phase=item["phase"], source=item["source"],
                         connected=live, session=session, channel=item["channel"], busy=item["busy"],
                         query=query, control=control, scan=policy.get("scan_target") if control else None,
-                        history=history, reports=reports)
+                        history=history, reports=reports,
+                        volume_control=live and volume_enabled, event_id=item['id'],
+                        **{k: item.get(k) if live else None for k in
+                           ('volume', 'firmware', 'rssi_dbm', 'reported_channel', 'flags', 'rx_rssi', 'idle_rssi_db')})
 
     def command(self, action, body):
         if not self.lock.acquire(blocking=False):
@@ -406,6 +650,22 @@ class Station:
             state = self.state
             if not state["connected"] or body.get("session") != state["session"]:
                 raise HTTPException(409, "Radio disconnected or restarted. Check its current state.")
+            if action == "volume":
+                if self.radio.model != "SRM9000" or not state.get("volume_control"):
+                    raise HTTPException(403, "Volume control disabled for this radio")
+                args = body.get("args")
+                if (not isinstance(args, dict) or set(args) != {"volume"} or
+                        type(args["volume"]) is not int or not 0 <= args["volume"] <= 31):
+                    raise HTTPException(422, "Expected integer volume 0–31")
+                try:
+                    status, result = request_json(self.radio.port, "control/volume", self.key, args)
+                    if status == 200 and (result.get("radio") != self.key or
+                            result.get("action") != "volume" or result.get("verified") is not True
+                            or result.get("volume") != args["volume"]):
+                        raise ValueError("Unexpected volume reply")
+                    return JSONResponse(result, status_code=status)
+                except (OSError, http.client.HTTPException, ValueError, AttributeError) as exc:
+                    raise HTTPException(502, "No reliable reply. Check volume before retrying.") from exc
             if not state["query"] or (action != "channel" and not state["control"]):
                 raise HTTPException(403, "Command disabled for this radio")
             args = body.get("args")
@@ -466,7 +726,8 @@ async def stream(stations):
         await asyncio.sleep(0.1)
 
 
-def create_app(radios, state_dir=None):
+def create_app(radios, state_dir=None, channel_map_path=DEFAULT):
+    channel_map = ReloadingMap(channel_map_path)
     if state_dir is not None:
         state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     stations = {key: Station(key, radio, state_dir) for key, radio in radios.items()}
@@ -511,11 +772,23 @@ def create_app(radios, state_dir=None):
     async def index():
         return FileResponse(ASSETS / "index.html")
 
+    @app.get("/journal")
+    async def journal_page():
+        return FileResponse(ASSETS / "journal.html")
+
+    @app.get("/journal-data")
+    def journal_data():
+        return journal_view(stations, channel_map.get())
+
     @app.get("/assets/{filename}")
     async def asset(filename: str):
-        if filename not in ("panel.js", "panel.css"):
+        if filename not in ("panel.js", "panel.css", "journal.js"):
             raise HTTPException(404)
         return FileResponse(ASSETS / filename)
+
+    @app.get("/channel-map")
+    def channel_names():
+        return channel_map.get().serialise()
 
     @app.get("/events")
     async def events():
@@ -528,7 +801,37 @@ def create_app(radios, state_dir=None):
             raise HTTPException(404, "Unknown radio")
         if minutes not in ACTIVITY_WINDOWS:
             raise HTTPException(422, "Choose 1, 5, 15 or 60 minutes")
-        return stations[key].activity.view(minutes)
+        data = stations[key].activity.view(minutes)
+        mapping = channel_map.get()
+        linked = {e.link_radio for e in mapping.entries.values() if e.radio == key and e.link_radio}
+        sources = {k: [e for e in stations[k].activity.view(minutes, data["end"])["intervals"]
+                       if e["state"] == "busy"] for k in linked if k in stations}
+        bursts = [e for e in data["intervals"] if e["state"] == "busy"]
+        for b, match in zip(bursts, correlate(key, bursts, sources, mapping)):
+            if match:
+                b["channel"] = match
+        receptions = data["receptions"]
+        candidates = [{"start": r["start"], "end": r["end"], "channel": r["channel"]}
+                      for r in receptions]
+        for r, match in zip(receptions, correlate(key, candidates, sources, mapping)):
+            if match:
+                r.update(channel=match["number"], zone=match["zone"], inferred=True)
+        return data
+
+    @app.get("/correlation/{key}")
+    def correlation(key: str, days: int = 1):
+        if key not in stations:
+            raise HTTPException(404, "Unknown radio")
+        if days not in (1, 7, 30):
+            raise HTTPException(422, "Choose 1, 7 or 30 days")
+        end = time.time()
+        start = end - days * 86400
+        mapping = channel_map.get()
+        linked = {e.link_radio for e in mapping.entries.values() if e.radio == key and e.link_radio}
+        sources = {k: stations[k].activity.archived_bursts(start, end)
+                   for k in linked if k in stations}
+        return correlation_report(key, stations[key].activity.archived_bursts(start, end),
+                                  sources, mapping)
 
     @app.get("/utilisation/{key}")
     def utilisation(key: str, days: int = 7):
@@ -537,6 +840,27 @@ def create_app(radios, state_dir=None):
         if days not in (0, 1, 7, 30):
             raise HTTPException(422, "Choose 1, 7, 30 days or 0 for all recorded")
         return stations[key].activity.summary(days)
+
+    @app.get("/diagnostics/{key}")
+    def diagnostics(key: str):
+        station = stations.get(key)
+        if station is None or station.radio.model != "SRM9000":
+            raise HTTPException(404, "No Simoco diagnostics for this radio")
+        state = station.state
+        if not state["connected"]:
+            raise HTTPException(503, "Radio offline")
+        try:
+            _, item = request_json(station.radio.port, "status")
+            if (item.get("radio") != key or item.get("model") != "SRM9000" or
+                    item.get("connected") is not True or item.get("source") != "serial" or
+                    item["id"].split(":")[0] != state["session"] or
+                    station.state.get("session") != state["session"] or not station.state["connected"]):
+                raise ValueError("Stale or incorrect radio status")
+            return {"radio": key, "session": state["session"], "id": item["id"],
+                    **{k: item.get(k) for k in ("rssi_dbm", "volume", "firmware", "flags",
+                                               "reported_channel", "rx_rssi")}}
+        except (OSError, http.client.HTTPException, ValueError, KeyError, AttributeError) as exc:
+            raise HTTPException(503, "Simoco diagnostics unavailable") from exc
 
     @app.post("/command/{key}/{action}")
     def command(key: str, action: str, body: dict, request: Request):
@@ -555,6 +879,7 @@ def main():
     parser.add_argument("--config", type=Path, default=Path("/etc/tait/radios.toml"))
     parser.add_argument("--port", type=int, default=8210)
     parser.add_argument("--state-dir", type=Path, default=os.environ.get("STATE_DIRECTORY"))
+    parser.add_argument("--channel-map", type=Path, default=DEFAULT)
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("Invalid panel port")
@@ -562,7 +887,7 @@ def main():
         radios = load_radios(args.config, args.port)
     except (TypeError, ValueError, OSError) as exc:
         parser.error(str(exc))
-    uvicorn.run(create_app(radios, args.state_dir), host="127.0.0.1", port=args.port, proxy_headers=False,
+    uvicorn.run(create_app(radios, args.state_dir, args.channel_map), host="127.0.0.1", port=args.port, proxy_headers=False,
                 timeout_graceful_shutdown=2, access_log=False)
 
 

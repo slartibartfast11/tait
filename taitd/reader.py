@@ -24,6 +24,8 @@ class Radio:
     retention_days: int = 14
     capture_timezone: str = "Australia/Perth"
     allow_control: bool = False
+    rssi_idle_ms: int = 0
+    rssi_busy_ms: int = 0
     scan_target: dict[str, int] | None = None
 
     @classmethod
@@ -39,6 +41,9 @@ class Radio:
             raise ValueError("allow_control must be true or false")
         if radio.allow_control and not radio.allow_queries:
             raise ValueError("allow_control requires allow_queries for channel verification")
+        for period in (radio.rssi_idle_ms, radio.rssi_busy_ms):
+            if type(period) is not int or (period != 0 and not 250 <= period <= 60000):
+                raise ValueError("RSSI intervals must be 0 or 250..60000 ms")
         scan = radio.scan_target
         if scan is not None:
             limits = {"selector": 9999}
@@ -58,7 +63,7 @@ class Radio:
         if radio.port is not None and (type(radio.port) is not int or not 1 <= radio.port <= 65535):
             raise ValueError("Invalid HTTP port")
         if not isinstance(radio.capabilities, dict) or any(
-            key not in ("receiver_activity", "channel_reporting", "display", "position")
+            key not in ("receiver_activity", "channel_reporting", "display", "position", "cctm")
             or value not in ("enabled", "disabled", "unsupported", "unknown")
             for key, value in radio.capabilities.items()
         ):

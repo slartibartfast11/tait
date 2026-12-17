@@ -199,3 +199,68 @@ To stop the panel and remove it from boot, use
 `sudo systemctl disable --now tait-panel`. For diagnostics run
 `sudo journalctl -u tait-panel -n 50 --no-pager`. If a radio is offline,
 also check its daemon, configured ID, model and port.
+
+## Optional Simoco SRM9000 receiver
+
+The panel can subscribe to the independent [srm9000 daemon](https://github.com/slartibartfast11/srm9000).
+Add to the panel configuration (do not start a tait@simoco instance):
+
+```toml
+[simoco]
+name = "UHF Omni"
+model = "SRM9000"
+port = 8215
+allow_volume_control = true
+capabilities = { receiver_activity = "enabled", channel_reporting = "enabled", display = "unsupported", position = "disabled" }
+```
+
+Volume control also requires the Simoco daemon to advertise controls.volume=true.
+Use the panel's plus/minus buttons; each click requests one verified absolute step.
+No channel controls are enabled. The SRM9030-inspired green display and decorative
+keypad are not an emulation of its actual LCD. The unconfirmed reported number
+during scanning is shown separately, never attributed to a received channel.
+RSSI and flags are refreshed on the selected Simoco tab via a loopback status
+read every five seconds; RSSI does not add utilisation events. All activity and
+utilisation records remain separate by receiver, even when audio is combined.
+
+The Simoco section is panel-only. If another utility enumerates every section
+of the shared radios.toml, use a separate panel config with the four existing
+Tait entries plus the Simoco section and point tait-panel at it. No Tait
+serial service or radio firmware changes are needed.
+
+### Reception RSSI
+
+The meter shows the latest reading from the selected radio. Tait radios
+use [automatic CCDI sampling](interrogation.md#automatic-tait-rssi-sampling).
+Simoco uses status and reception reports from its own daemon.
+
+The activity view shows initial, average, minimum and peak RSSI alongside
+the reported channel and sample count. The console adds a receptions table
+to the per-radio SQLite archive and deduplicates summaries by event ID.
+On reconnect it can recover summaries within the daemon's event buffer.
+Receptions without an identified channel appear as unknown.
+
+Channel utilisation uses a sample-weighted arithmetic mean of RSSI from
+complete receptions ending in the selected period. Partial receptions
+remain visible in the history. The database stores summaries with Tait
+levels in dB and Simoco levels in dBm. Existing airtime remains available
+when no RSSI measurements exist.
+
+## Operational journal
+
+Open **Journal** in the console header (or the relative `journal` URL).
+It combines all configured receivers into a single newest-first log of actual
+carrier-start events and received AVL/ANI reports in Perth time. Scan changes,
+idle transitions, replay, periodic signal readings and snapshots do not create
+rows. A captured channel arriving within two seconds of an unidentified
+carrier start can fill that row while the carrier remains active. Channel
+names and official numbers use the local channel map; unknown or merely
+cross-receiver inferred channels are not represented as reported facts.
+
+The panel collects entries even without an open browser, keeps up to 500
+per receiver in memory, and returns the latest 500 combined. On reconnection
+it reuses the existing bounded daemon activity and AVL backfill and deduplicates
+by daemon event ID. Older data is not recovered from the utilisation database,
+and AVL is not written to disk. The page refreshes once per second, can be
+paused, and shows receiver availability and stale-data status. It uses the
+same authenticated proxy prefix and sends no radio commands.

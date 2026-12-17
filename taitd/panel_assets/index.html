@@ -22,7 +22,7 @@
 </svg>
 <header><div class="wrap top">
   <div class="brand"><span class="logo"><svg><use href="#antenna"/></svg></span><h1>Radio console</h1></div>
-  <div class="meta"><span id="connection"><i class="led"></i><span id="count">Connecting</span></span>
+  <div class="meta"><a class="journalLink" href="./journal">Journal</a><span id="connection"><i class="led"></i><span id="count">Connecting</span></span>
   <div class="clock"><time id="clocktime">--:--:--</time> AWST</div></div>
 </div></header>
 <main class="wrap">
@@ -36,7 +36,7 @@
     <div class="centre">
       <div class="bezel">
         <div class="lcd" id="display">
-          <div class="upper"><strong id="name">Connecting</strong><span id="receiver"></span></div>
+          <div class="upper"><strong id="name">Connecting</strong><span id="receiver"></span><meter id="signalLevel" min="-130" max="-50" aria-label="RSSI" hidden></meter></div>
           <div class="screen">
             <div class="screeninfo"><strong id="mode">Waiting</strong><span id="zone"></span></div>
             <div class="readout"><div id="digits" role="img" aria-label="No channel reported"></div><span id="unit"></span></div>
@@ -56,7 +56,8 @@
       </div>
       <div id="model">TM8000</div>
       <div class="grille" aria-hidden="true"></div>
-      <div class="maker" aria-hidden="true">TAIT</div>
+      <div class="maker" id="maker" aria-hidden="true">TAIT</div>
+      <div id="simocoKeypad" aria-hidden="true" hidden><span class="navpad">✚</span><div class="dummyKeys"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
     </div>
     </div>
     <form id="tune" autocomplete="off">
@@ -67,6 +68,14 @@
       </div>
       <button id="select" disabled type="submit">Select <svg><use href="#arrow"/></svg></button>
     </form>
+    <section id="simocoControls" class="simocoControls" hidden aria-label="Simoco controls and diagnostics">
+      <div class="formhead">Speaker volume</div>
+      <div class="volumeRow"><button id="volDown" type="button" disabled aria-label="Decrease volume">−</button><output id="volValue">—</output><button id="volUp" type="button" disabled aria-label="Increase volume">+</button></div>
+      <small>0–31 · verified radio readback</small>
+      <dl class="simocoData"><dt>Firmware</dt><dd id="simFirmware">—</dd><dt>RSSI</dt><dd id="simRssi">—</dd><dt>Reported number</dt><dd id="simReported">—</dd><dt>RX mean</dt><dd id="simMean">—</dd></dl>
+      <div id="simFlags" class="simFlags" aria-label="Receiver flags"></div>
+      <small id="simFresh">Waiting for telemetry</small>
+    </section>
   </section>
   <div class="strip"><div id="access">Waiting for radio data</div><output id="notice" aria-live="polite"></output></div>
   <details class="history receiverHistory" id="receiverHistory" open>
@@ -79,6 +88,12 @@
     <p class="activityLegend"><span class="legendBusy"></span> Busy <span class="legendIdle"></span> Idle <span class="legendUnknown"></span> Unknown / unavailable · Hover a burst for time and channel</p>
     <div class="reportScroll"><table><thead><tr><th>Start AWST</th><th>End AWST</th><th>Channel</th><th>Duration in window</th></tr></thead><tbody id="activityRows"></tbody></table></div>
     <p id="activityEmpty">No observed carrier in this window</p>
+    <section id="rssiHistory" hidden aria-label="Reception RSSI">
+      <div class="toolbar"><h2>Reception signal strength</h2></div>
+      <div class="reportScroll"><table><thead><tr><th>Start AWST</th><th>Channel</th><th>Initial</th><th>Avg RSSI</th><th>Min</th><th>Peak</th><th>Samples</th><th>Observation</th></tr></thead><tbody id="rssiRows"></tbody></table></div>
+      <p class="activityLegend" id="rssiEmpty">No completed RSSI observations in this window</p>
+      <p class="activityLegend">Whole receptions ending in the window. Levels use dB for Tait and dBm for Simoco. Partial observations are marked.</p>
+    </section>
     <p class="activityLegend" id="captureNote" hidden>Some TM8100 scan configurations report carrier without identifying the captured channel. These bursts remain unidentified.</p>
   </details>
   <details class="history receiverHistory" id="utilisation">
@@ -88,7 +103,8 @@
       <span id="utilCoverage"></span>
     </div>
     <p class="activityLegend" id="lastRx">Last RX: no observations yet</p>
-    <div class="reportScroll"><table class="utilTable"><thead><tr><th>Channel</th><th>Last RX AWST (all recorded)</th><th>Segments</th><th>RX time</th><th>Utilisation</th><th>Share of RX</th></tr></thead><tbody id="utilRows"></tbody></table></div>
+    <div class="reportScroll"><table class="utilTable"><thead><tr><th>Channel</th><th>Last RX AWST (all recorded)</th><th>Segments</th><th>RX time</th><th>Utilisation</th><th>Share of RX</th><th id="utilRssiHead" hidden>Mean RSSI</th><th id="utilSamplesHead" hidden>Samples</th></tr></thead><tbody id="utilRows"></tbody></table></div>
+    <p class="activityLegend" id="utilRssiNote" hidden>RSSI: sample-weighted mean of reported RSSI from complete receptions ending in the selected period. Older airtime records without samples are excluded from this mean.</p>
     <p class="activityLegend">Observed receiver time only. Unidentified traffic is not assigned to any channel. Segments can split when channel changes. Last RX is the latest observed busy time, even outside the selected period.</p>
   </details>
   <section class="history" id="avl" aria-labelledby="avlTitle" hidden>

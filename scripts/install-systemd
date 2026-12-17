@@ -11,7 +11,7 @@ fi
 wheels=$(mktemp -d)
 trap 'rm -rf "$wheels"' EXIT
 .venv/bin/python -m pip download --only-binary=:all: --dest "$wheels" -r requirements.txt
-sudo install -d /opt/tait/taitd /etc/tait
+sudo install -d /opt/tait/taitd /etc/tait /etc/tait/feeds
 sudo /usr/bin/python3 -m venv /opt/tait/.venv
 sudo /opt/tait/.venv/bin/python -m pip install --no-index --only-binary=:all: \
     --find-links "$wheels" -r requirements.txt
@@ -22,7 +22,7 @@ fi
 if ! id tait-metadata >/dev/null 2>&1; then
     sudo useradd --system --no-create-home --shell /usr/sbin/nologin tait-metadata
 fi
-sudo install -m 0644 systemd/tait@.service systemd/tait-metadata@.service /etc/systemd/system/
+sudo install -m 0644 systemd/tait@.service systemd/tait-metadata@.service systemd/tait-feed-metadata@.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemd-analyze verify tait@radio3.service tait-metadata@radio3.service
+sudo systemd-analyze verify tait@radio3.service tait-metadata@radio3.service tait-feed-metadata@example.service
 echo 'Installed. No services started or restarted. See docs/deployment.md for handover.'

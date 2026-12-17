@@ -1,0 +1,4 @@
+# Local audio group configuration; use actual IDs from radios.toml.
+name = "Example"
+left = ["radio2", "radio3"]
+right = ["radio4", "simoco"]
