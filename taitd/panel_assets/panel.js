@@ -297,12 +297,22 @@ function draw() {
     figures(c?.mode === "scanning" ? c.group : c?.channel, !c ? "" : scan(r) ? "GROUP" : "CH", r.model);
     el("channel").disabled = !(available && r.query);
     el("holdChannel").disabled = !(control && c?.mode === "captured" && c.channel != null);
-    const scanLabel = !r.scan ? "" : r.model === "TM8100" ? "Selector " + r.scan.selector :
-        "Zone " + r.scan.zone + " / Group " + r.scan.group;
-    const scanning = scan(r) && (r.model === "TM8100" ||
-        (c.zone === r.scan?.zone && c.group === r.scan?.group));
-    el("resume").disabled = !control || !r.scan || scanning;
-    el("resume").title = !r.control ? "Control unavailable" : !r.scan ? "Configure scan_target" :
+    const scanTargets = r.scan_targets || [];
+    const picker = el("scanTarget");
+    const optionsKey = JSON.stringify([r.radio, scanTargets.map(target => target.name)]);
+    if (picker.dataset.options !== optionsKey) {
+        picker.replaceChildren(...scanTargets.map(target => new Option(target.name, target.name)));
+        picker.dataset.options = optionsKey;
+    }
+    picker.hidden = !scanTargets.length;
+    picker.disabled = !control;
+    const chosenScan = scanTargets.find(target => target.name === picker.value) || r.scan;
+    const scanLabel = !chosenScan ? "" : chosenScan.name || (r.model === "TM8100" ? "Selector " + chosenScan.selector :
+        "Zone " + chosenScan.zone + " / Group " + chosenScan.group);
+    const scanning = !scanTargets.length && c?.mode === "scanning" && (r.model === "TM8100" ||
+        (c.zone === chosenScan?.zone && c.group === chosenScan?.group));
+    el("resume").disabled = !control || !chosenScan || scanning;
+    el("resume").title = !r.control ? "Control unavailable" : !chosenScan ? "Configure a scan target" :
         scanning ? "Already scanning" : "Resume scan · " + scanLabel;
     el("number").disabled = !control;
     el("zoneField").hidden = r.model !== "TM8200";
@@ -310,7 +320,7 @@ function draw() {
     el("select").disabled = !control || !el("number").validity.valid || !el("area").validity.valid;
     el("access").textContent = !online ? "Connection lost · controls locked" :
         replay(r) ? "Replay · read only" : !r.connected ? "Waiting for " + r.name :
-        !r.control ? "Monitor only · Controls disabled" : r.scan ?
+        !r.control ? "Monitor only · Controls disabled" : chosenScan ?
         (scanning ? "Already scanning · " : "Scan target · ") + scanLabel :
         "Scan unavailable · Set scan_target in radios.toml";
     simocoDetails(r, available);
@@ -527,7 +537,11 @@ el("volDown").onclick = () => volumeStep(-1);
 el("volUp").onclick = () => volumeStep(1);
 el("channel").onclick = () => send("channel");
 el("holdChannel").onclick = () => send("hold");
-el("resume").onclick = () => send("resume");
+el("scanTarget").onchange = draw;
+el("resume").onclick = () => {
+    const picker = el("scanTarget");
+    send("resume", picker.hidden ? {} : {target: picker.value});
+};
 el("filter").onchange = draw;
 el("tune").oninput = draw;
 el("tune").onsubmit = event => {

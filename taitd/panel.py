@@ -639,6 +639,7 @@ class Station:
                     self.state = dict(self.info, phase=item["phase"], source=item["source"],
                         connected=live, session=session, channel=item["channel"], busy=item["busy"],
                         query=query, control=control, scan=policy.get("scan_target") if control else None,
+                        scan_targets=policy.get("scan_targets", []) if control else [],
                         history=history, reports=reports,
                         volume_control=live and volume_enabled, event_id=item['id'],
                         **{k: item.get(k) if live else None for k in
@@ -680,13 +681,18 @@ class Station:
                         raise HTTPException(422, "Invalid channel or zone")
                 if "zone" in args and self.radio.model != "TM8200":
                     raise HTTPException(422, "This radio does not support zones")
+            elif action == "resume" and args:
+                if set(args) != {"target"} or not any(
+                    entry["name"] == args["target"] for entry in state.get("scan_targets", [])
+                ):
+                    raise HTTPException(422, "Unknown scan target")
             elif args:
                 raise HTTPException(422, "Unexpected command arguments")
             if action == "hold":
                 channel = state["channel"]
                 if not channel or channel["mode"] != "captured" or body.get("capture") != channel:
                     raise HTTPException(409, "The scan capture has changed")
-            if action == "resume" and not state["scan"]:
+            if action == "resume" and not (state["scan"] or state.get("scan_targets")):
                 raise HTTPException(409, "No scan target configured")
             if action not in ("select", "hold", "resume", "channel"):
                 raise HTTPException(404, "Unknown command")
