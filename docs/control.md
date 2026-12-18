@@ -167,7 +167,7 @@ scan_targets = [
 ]
 ```
 
-Choose a list, then click **Scan**. An empty resume request uses the first
+Click **Scan**, then choose a list when several are configured. An empty resume request uses the first
 entry. A named request sends `{"target":"Winter"}`. Names and zone/selector
 pairs must be unique. When multiple entries report the same zone and group,
 the daemon sends the requested selector even if the radio is already scanning.
