@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .control import control
+from .mdc1200 import Listener as MDCListener
 from .monitor import Monitor, now
 from .queries import CCTM, QueryError
 from .recording import DailyCapture
@@ -106,6 +107,12 @@ def create_app(radio_id, radio, *, replay_path=None, capture_path=None, capture_
     @asynccontextmanager
     async def lifespan(app):
         async with AsyncExitStack() as stack:
+            if replay_path is None and radio.mdc1200_port is not None:
+                address = ("127.0.0.1", radio.mdc1200_port)
+                transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+                    lambda: MDCListener(monitor), local_addr=address)
+                stack.callback(transport.close)
+                LOG.info("MDC1200 listening on %s:%d", *address)
             recording = daily
             if daily:
                 stack.callback(daily.close)

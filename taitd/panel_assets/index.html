@@ -58,6 +58,11 @@
         <button id="holdChannel" type="button" disabled title="Hold the current scan capture"><svg><use href="#hold"/></svg>Hold</button>
         <button id="resume" type="button" disabled><svg><use href="#scan"/></svg>Scan</button>
       </div>
+      <dialog id="scanChooser" aria-labelledby="scanChooserTitle">
+        <h2 id="scanChooserTitle">Choose a scan list</h2>
+        <div id="scanChoices"></div>
+        <form method="dialog"><button autofocus>Cancel</button></form>
+      </dialog>
     </div>
     <div class="speaker">
       <div class="radioLamps">
@@ -119,7 +124,7 @@
   </details>
   <section class="history" id="avl" aria-labelledby="avlTitle" hidden>
     <div class="toolbar">
-      <h2 id="avlTitle"><svg><use href="#target"/></svg>AVL reports</h2>
+      <h2 id="avlTitle"><svg><use href="#target"/></svg>AVL and unit reports</h2>
       <span id="reportCount"></span>
     </div>
     <div class="reportScroll">
@@ -128,7 +133,7 @@
         <tbody id="reports"></tbody>
       </table>
     </div>
-    <p id="noReports">Waiting for GPS or ANI reports</p>
+    <p id="noReports">Waiting for unit reports</p>
   </section>
   <section class="history" aria-labelledby="logtitle">
     <div class="toolbar">

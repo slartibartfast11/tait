@@ -213,6 +213,7 @@ class Queries:
                 "control": self.radio.allow_control and self.radio.allow_queries
                            and self.available("channel"),
                 "scan_target": self.radio.scan_target,
+                "scan_targets": self.radio.scan_targets,
                 "queries": {name: self.observed.get(name, "unknown") if self.available(name)
                             else "unavailable" for name in QUERIES}}
 

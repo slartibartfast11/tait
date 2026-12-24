@@ -496,11 +496,17 @@ class RadioJournal:
         elif kind.startswith(("position.", "ani.")):
             data = item.get("position") or item.get("ani")
             if isinstance(data, dict):
+                if data.get("protocol") == "MDC1200":
+                    label = "MDC1200"
+                elif item.get("ani"):
+                    label = "ANI"
+                else:
+                    label = "AVL" if kind == "position.report" else "Partial AVL"
                 self.rows[identity] = {
                     "id": identity, "timestamp": stamp,
-                    "event": "AVL" if kind == "position.report" else "ANI" if item.get("ani") else "Partial AVL",
+                    "event": label,
                     "channel": channel,
-                    "report": {k: data.get(k) for k in ("unit_id", "status", "latitude", "longitude", "speed_kmh")},
+                    "report": data if label == "MDC1200" else {k: data.get(k) for k in ("unit_id", "status", "latitude", "longitude", "speed_kmh")},
                 }
         if len(self.rows) > self.LIMIT:
             oldest = min(self.rows, key=lambda k: self.rows[k]["timestamp"])
@@ -554,7 +560,9 @@ class Station:
         self.stop = threading.Event()
         self.lock = threading.Lock()
         self.info = {"radio": key, "name": radio.name, "model": radio.model,
-                     "capabilities": radio.capabilities, "preferred": radio.allow_control}
+                     "capabilities": radio.capabilities,
+                     "mdc1200": getattr(radio, "mdc1200_port", None) is not None,
+                     "preferred": radio.allow_control}
         self.state = self.offline("connecting")
         self.activity = ReceiverActivity(state_dir / (key + '.sqlite3') if state_dir else None)
         self.journal = RadioJournal()
@@ -581,7 +589,7 @@ class Station:
 
     def listen(self):
         with closing(http.client.HTTPConnection("127.0.0.1", self.radio.port, timeout=35)) as conn:
-            avl = self.radio.capabilities.get("position") == "enabled"
+            avl = self.info["mdc1200"] or self.radio.capabilities.get("position") == "enabled"
             types = "channel.*,receiver.*,radio.*" + (",position.*,ani.*" if avl else "")
             if self.radio.model != "SRM9000" and (self.radio.rssi_idle_ms or self.radio.rssi_busy_ms):
                 types += ",signal.*"
@@ -639,6 +647,7 @@ class Station:
                     self.state = dict(self.info, phase=item["phase"], source=item["source"],
                         connected=live, session=session, channel=item["channel"], busy=item["busy"],
                         query=query, control=control, scan=policy.get("scan_target") if control else None,
+                        scan_targets=policy.get("scan_targets", []) if control else [],
                         history=history, reports=reports,
                         volume_control=live and volume_enabled, event_id=item['id'],
                         **{k: item.get(k) if live else None for k in
@@ -680,13 +689,18 @@ class Station:
                         raise HTTPException(422, "Invalid channel or zone")
                 if "zone" in args and self.radio.model != "TM8200":
                     raise HTTPException(422, "This radio does not support zones")
+            elif action == "resume" and args:
+                if set(args) != {"target"} or not any(
+                    entry["name"] == args["target"] for entry in state.get("scan_targets", [])
+                ):
+                    raise HTTPException(422, "Unknown scan target")
             elif args:
                 raise HTTPException(422, "Unexpected command arguments")
             if action == "hold":
                 channel = state["channel"]
                 if not channel or channel["mode"] != "captured" or body.get("capture") != channel:
                     raise HTTPException(409, "The scan capture has changed")
-            if action == "resume" and not state["scan"]:
+            if action == "resume" and not (state["scan"] or state.get("scan_targets")):
                 raise HTTPException(409, "No scan target configured")
             if action not in ("select", "hold", "resume", "channel"):
                 raise HTTPException(404, "Unknown command")

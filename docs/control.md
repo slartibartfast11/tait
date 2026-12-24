@@ -156,6 +156,23 @@ an immediate capture cannot verify group identity. Check the front panel
 or `watch` if verification fails. There is no automated retry, rollback,
 scan bank edit or nuisance delete.
 
+For multiple programmed TM8200 scan lists, replace `scan_target` with
+`scan_targets` in that radio's section:
+
+```toml
+scan_targets = [
+    { name = "Summer", zone = 2, selector = 1, group = 1 },
+    { name = "Winter", zone = 2, selector = 2, group = 1 },
+    { name = "Summer No simplex", zone = 2, selector = 3, group = 1 },
+]
+```
+
+Click **Scan**, then choose a list when several are configured. An empty resume request uses the first
+entry. A named request sends `{"target":"Winter"}`. Names and zone/selector
+pairs must be unique. When multiple entries report the same zone and group,
+the daemon sends the requested selector even if the radio is already scanning.
+Readback confirms the reported group only.
+
 ## Interface
 
 Use POST under `/api/v1/control/` with JSON, `Content-Type: application/json`

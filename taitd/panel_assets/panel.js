@@ -103,7 +103,7 @@ function figures(number, unit, model) {
 
 let previousReports;
 function reportRows(r) {
-    el("avl").hidden = r.capabilities.position !== "enabled";
+    el("avl").hidden = !r.mdc1200 && r.capabilities.position !== "enabled";
     if (el("avl").hidden || previousReports === r.reports) return;
     previousReports = r.reports;
     el("reports").replaceChildren();
@@ -128,9 +128,11 @@ function reportRows(r) {
         const label = document.createElement("span");
         const full = item.event === "position.report";
         label.className = "badge " + (full ? "captured" : item.ani ? "scanning" : "selected");
-        label.textContent = full ? "GPS" : item.ani ? "ANI" : "Partial";
+        const mdc = data.protocol === "MDC1200";
+        label.textContent = mdc ? "MDC1200" : full ? "GPS" : item.ani ? "ANI" : "Partial";
         row.insertCell().append(label);
-        for (const value of [data.unit_id, data.status, data.time_utc]) {
+        const status = mdc ? "Op " + data.op + " / Arg " + data.arg : data.status;
+        for (const value of [data.unit_id, status, data.time_utc]) {
             row.insertCell().textContent = value ?? "—";
         }
         const locationCell = row.insertCell();
@@ -297,20 +299,25 @@ function draw() {
     figures(c?.mode === "scanning" ? c.group : c?.channel, !c ? "" : scan(r) ? "GROUP" : "CH", r.model);
     el("channel").disabled = !(available && r.query);
     el("holdChannel").disabled = !(control && c?.mode === "captured" && c.channel != null);
-    const scanLabel = !r.scan ? "" : r.model === "TM8100" ? "Selector " + r.scan.selector :
-        "Zone " + r.scan.zone + " / Group " + r.scan.group;
-    const scanning = scan(r) && (r.model === "TM8100" ||
-        (c.zone === r.scan?.zone && c.group === r.scan?.group));
-    el("resume").disabled = !control || !r.scan || scanning;
-    el("resume").title = !r.control ? "Control unavailable" : !r.scan ? "Configure scan_target" :
-        scanning ? "Already scanning" : "Resume scan · " + scanLabel;
+    const scanTargets = r.scan_targets || [];
+    const multipleScans = scanTargets.length > 1;
+    const chosenScan = scanTargets[0] || r.scan;
+    if (!control) el("scanChooser").close();
+    el("resume").setAttribute("aria-haspopup", multipleScans ? "dialog" : "false");
+    const scanLabel = !chosenScan ? "" : chosenScan.name || (r.model === "TM8100" ? "Selector " + chosenScan.selector :
+        "Zone " + chosenScan.zone + " / Group " + chosenScan.group);
+    const scanning = !multipleScans && c?.mode === "scanning" && (r.model === "TM8100" ||
+        (c.zone === chosenScan?.zone && c.group === chosenScan?.group));
+    el("resume").disabled = !control || !chosenScan || scanning;
+    el("resume").title = !r.control ? "Control unavailable" : !chosenScan ? "Configure a scan target" :
+        multipleScans ? "Choose a scan list" : scanning ? "Already scanning" : "Resume scan · " + scanLabel;
     el("number").disabled = !control;
     el("zoneField").hidden = r.model !== "TM8200";
     el("area").disabled = !control || el("zoneField").hidden;
     el("select").disabled = !control || !el("number").validity.valid || !el("area").validity.valid;
     el("access").textContent = !online ? "Connection lost · controls locked" :
         replay(r) ? "Replay · read only" : !r.connected ? "Waiting for " + r.name :
-        !r.control ? "Monitor only · Controls disabled" : r.scan ?
+        !r.control ? "Monitor only · Controls disabled" : multipleScans ? "Scan lists available" : chosenScan ?
         (scanning ? "Already scanning · " : "Scan target · ") + scanLabel :
         "Scan unavailable · Set scan_target in radios.toml";
     simocoDetails(r, available);
@@ -464,6 +471,7 @@ el("utilisation").ontoggle = refreshUtil;
 setInterval(refreshUtil, 10000);
 
 function choose(id) {
+    el("scanChooser").close();
     active = id;
     diagnostic = null;
     activityGeneration++;
@@ -527,7 +535,34 @@ el("volDown").onclick = () => volumeStep(-1);
 el("volUp").onclick = () => volumeStep(1);
 el("channel").onclick = () => send("channel");
 el("holdChannel").onclick = () => send("hold");
-el("resume").onclick = () => send("resume");
+el("resume").onclick = () => {
+    const r = radios.get(active);
+    const targets = r.scan_targets || [];
+    if (targets.length < 2) {
+        send("resume", targets.length ? {target: targets[0].name} : {});
+        return;
+    }
+    const dialog = el("scanChooser");
+    const choices = el("scanChoices");
+    choices.replaceChildren();
+    for (const target of targets) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = target.name;
+        button.onclick = () => {
+            dialog.close();
+            send("resume", {target: target.name});
+        };
+        choices.append(button);
+    }
+    dialog.showModal();
+    const anchor = el("resume").getBoundingClientRect();
+    const {width, height} = dialog.getBoundingClientRect();
+    dialog.style.left = Math.max(8, Math.min(anchor.right - width, innerWidth - width - 8)) + "px";
+    const below = anchor.bottom + 8;
+    dialog.style.top = (below + height <= innerHeight - 8
+        ? below : Math.max(8, anchor.top - height - 8)) + "px";
+};
 el("filter").onchange = draw;
 el("tune").oninput = draw;
 el("tune").onsubmit = event => {

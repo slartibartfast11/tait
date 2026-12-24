@@ -27,6 +27,8 @@ class Radio:
     rssi_idle_ms: int = 0
     rssi_busy_ms: int = 0
     scan_target: dict[str, int] | None = None
+    mdc1200_port: int | None = None
+    scan_targets: list[dict[str, int | str]] = field(default_factory=list)
 
     @classmethod
     def load(cls, path: Path, radio_id: str):
@@ -35,6 +37,9 @@ class Radio:
         if not isinstance(config.get(radio_id), dict):
             raise ValueError(f"Missing radio section [{radio_id}] in {path}")
         radio = cls(**config[radio_id])
+        if radio.mdc1200_port is not None and (
+                type(radio.mdc1200_port) is not int or not 1 <= radio.mdc1200_port <= 65535):
+            raise ValueError("Invalid MDC1200 UDP port")
         if type(radio.allow_queries) is not bool:
             raise ValueError("allow_queries must be true or false")
         if type(radio.allow_control) is not bool:
@@ -54,6 +59,21 @@ class Radio:
                     or any(type(scan[k]) is not int or not 0 <= scan[k] <= limit
                            for k, limit in limits.items())):
                 raise ValueError(f"Expected {radio.model} scan_target with {', '.join(limits)}")
+        targets = radio.scan_targets
+        if not isinstance(targets, list) or (targets and (radio.model != "TM8200" or scan is not None)):
+            raise ValueError("scan_targets requires TM8200 and replaces scan_target")
+        names, selectors = set(), set()
+        for target in targets:
+            if (not isinstance(target, dict) or target.keys() != {"name", "zone", "selector", "group"}
+                    or not isinstance(target["name"], str) or not target["name"].strip()
+                    or any(type(target[key]) is not int or not 0 <= target[key] <= limit
+                           for key, limit in (("zone", 99), ("selector", 9999), ("group", 9999)))):
+                raise ValueError("Expected scan target with name, zone, selector and group")
+            selector = (target["zone"], target["selector"])
+            if target["name"] in names or selector in selectors:
+                raise ValueError("Scan targets must have unique names and zone/selector pairs")
+            names.add(target["name"])
+            selectors.add(selector)
         if radio.model not in ("TM8100", "TM8200"):
             raise ValueError(f"Unsupported model {radio.model!r}")
         if type(radio.baud) is not int or radio.baud <= 0:
