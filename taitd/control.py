@@ -36,20 +36,27 @@ async def control(monitor, action, args, trace=False):
         raise QueryError(403, "Control or channel verification disabled")
     if action not in ("select", "hold", "resume"):
         raise QueryError(404, "Unknown control")
-    scan = radio.scan_target
+    scans = radio.scan_targets or ([radio.scan_target] if radio.scan_target else [])
+    scan = scans[0] if scans else None
     if action == "select":
         if set(args) not in ({"channel"}, {"channel", "zone"}):
             raise QueryError(422, "Expected channel and optional zone")
         if "zone" in args and (radio.model != "TM8200" or args["zone"] is None):
             raise QueryError(422, "Only TM8200 accepts a numeric zone")
         packet = goto_frame(args["channel"], args.get("zone"))
-    elif args:
-        raise QueryError(422, "Unexpected control arguments")
     elif action == "resume":
+        if args:
+            if set(args) != {"target"} or not isinstance(args["target"], str):
+                raise QueryError(422, "Expected a scan target name")
+            scan = next((entry for entry in scans if entry.get("name") == args["target"]), None)
+            if scan is None:
+                raise QueryError(422, "Unknown scan target")
         if not scan:
             raise QueryError(409, "Configure scan_target before resuming")
         packet = goto_frame(scan["selector"], scan.get("zone"))
     else:
+        if args:
+            raise QueryError(422, "Unexpected control arguments")
         capture = monitor.state.channel
         if capture is None or capture.mode != "captured" or capture.channel is None:
             raise QueryError(409, "No current scan capture to hold")
@@ -69,10 +76,10 @@ async def control(monitor, action, args, trace=False):
             zone = args.get("zone", current["zone"])
             # An explicit selector in the matching zone is the same radio
             # entry as Scan. Never infer a mapping from a numeric ID alone.
-            if action == "resume" or (
-                action == "select" and scan is not None
-                and args["channel"] == scan["selector"] and zone == scan.get("zone")
-            ):
+            if action == "select":
+                scan = next((entry for entry in scans if
+                             args["channel"] == entry["selector"] and zone == entry.get("zone")), None)
+            if action == "resume" or (action == "select" and scan is not None):
                 target = Channel("scanning", scan.get("zone"), group=scan.get("group"))
             elif action == "hold":
                 if current != asdict(capture):
@@ -93,7 +100,11 @@ async def control(monitor, action, args, trace=False):
                 return channel == asdict(target)
 
             observed = current
-            if not matches(current):
+            shared_readback = target.mode == "scanning" and sum(
+                entry.get("zone") == target.zone and entry.get("group") == target.group
+                for entry in scans
+            ) > 1
+            if shared_readback or not matches(current):
                 changed = True
                 await q.transaction(port, "channel", False, history=history, change=packet)
                 await ready(q, port)
@@ -103,7 +114,8 @@ async def control(monitor, action, args, trace=False):
                     raise QueryError(409, f"Retune unverified. Expected {asdict(target)}, "
                                           f"observed {observed}. Check current channel.")
             result = {"before": current, "channel": observed, "change_sent": changed,
-                      "match": "observed_scan_mode" if mode_only else "observed_target"}
+                      "match": "observed_scan_mode" if mode_only else
+                      "observed_scan_group" if shared_readback else "observed_target"}
             if trace:
                 result["trace"] = history
             return result

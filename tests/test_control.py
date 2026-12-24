@@ -279,6 +279,19 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await task)["change_sent"])
         self.assertTrue(self.port.writes.empty())
 
+    async def test_resume_named_target_with_shared_readback(self):
+        self.setup_radio(replace(RADIO, scan_targets=[
+            {"name": "Summer", "zone": 2, "selector": 1, "group": 1},
+            {"name": "Winter", "zone": 2, "selector": 2, "group": 1},
+        ]))
+        task = self.start("resume", target="Winter")
+        await self.expect(READ, SCAN)
+        await self.expect(goto_frame(2, 2), SCAN_ZERO)
+        await self.expect(READ, SCAN)
+        result = await task
+        self.assertTrue(result["change_sent"])
+        self.assertEqual(result["match"], "observed_scan_group")
+
     async def test_hold(self):
         self.m.feed(CAPTURE)
         task = self.start("hold")

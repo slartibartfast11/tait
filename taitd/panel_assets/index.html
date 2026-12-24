@@ -58,6 +58,11 @@
         <button id="holdChannel" type="button" disabled title="Hold the current scan capture"><svg><use href="#hold"/></svg>Hold</button>
         <button id="resume" type="button" disabled><svg><use href="#scan"/></svg>Scan</button>
       </div>
+      <dialog id="scanChooser" aria-labelledby="scanChooserTitle">
+        <h2 id="scanChooserTitle">Choose a scan list</h2>
+        <div id="scanChoices"></div>
+        <form method="dialog"><button autofocus>Cancel</button></form>
+      </dialog>
     </div>
     <div class="speaker">
       <div class="radioLamps">
