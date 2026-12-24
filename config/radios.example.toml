@@ -1,4 +1,5 @@
 [radio1]
+# mdc1200_port = 9101  # Enable only on the radio feeding this decoder
 name = "6AR"
 model = "TM8100"
 device = "/dev/TTYUSBs/ttyUSB_xHCI_Host_Controller_?4100"

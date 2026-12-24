@@ -295,3 +295,25 @@ The public runtime directory is readable but writable only by the fetcher.
 The runtime cache does not survive reboot. Check the fetcher with
 `journalctl -u tait-streamstats.service`. The timer is not automatically
 enabled by the installer.
+
+## MDC1200 from a local audio decoder
+
+Add `mdc1200_port = 9101` to the section in `/etc/tait/radios.toml` for
+the Tait receiver supplying the decoder audio. Use a separate UDP destination
+port per receiver. Leave the setting out to disable it. Position decoding
+can stay disabled. Update both the radio daemon and the panel, then restart
+the affected tait@ instance and tait-panel. An occupied port prevents that
+instance starting. Only live mode listens, on IPv4 loopback.
+
+Each datagram carries one JSON object (up to 1024 bytes), for example
+
+```json
+{"type":"MDC1200","timestamp":"1798076869","op":"01","arg":"00","unitID":"0389","ex0":"00","ex1":"00","ex2":"00","ex3":"00"}
+```
+
+The console and journal use the daemon receipt time and the channel known
+at that instant. Decoder lag during scanning can affect channel attribution.
+The ani.report event preserves the original Unix seconds in ani.decoder_timestamp
+and all six hex bytes. The panel displays the raw operation and argument.
+Each valid datagram produces a separate report. These events share the
+in-memory ANI history and are absent from serial capture files.

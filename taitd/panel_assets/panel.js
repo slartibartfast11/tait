@@ -103,7 +103,7 @@ function figures(number, unit, model) {
 
 let previousReports;
 function reportRows(r) {
-    el("avl").hidden = r.capabilities.position !== "enabled";
+    el("avl").hidden = !r.mdc1200 && r.capabilities.position !== "enabled";
     if (el("avl").hidden || previousReports === r.reports) return;
     previousReports = r.reports;
     el("reports").replaceChildren();
@@ -128,9 +128,11 @@ function reportRows(r) {
         const label = document.createElement("span");
         const full = item.event === "position.report";
         label.className = "badge " + (full ? "captured" : item.ani ? "scanning" : "selected");
-        label.textContent = full ? "GPS" : item.ani ? "ANI" : "Partial";
+        const mdc = data.protocol === "MDC1200";
+        label.textContent = mdc ? "MDC1200" : full ? "GPS" : item.ani ? "ANI" : "Partial";
         row.insertCell().append(label);
-        for (const value of [data.unit_id, data.status, data.time_utc]) {
+        const status = mdc ? "Op " + data.op + " / Arg " + data.arg : data.status;
+        for (const value of [data.unit_id, status, data.time_utc]) {
             row.insertCell().textContent = value ?? "—";
         }
         const locationCell = row.insertCell();

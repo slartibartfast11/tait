@@ -390,6 +390,39 @@ class LivePanelTests(unittest.TestCase):
                     return state
         self.fail(f"No {field}={value}")
 
+    def test_mdc1200_without_position(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            address = probe.getsockname()
+        with self.config.open("a") as config:
+            config.write(f"mdc1200_port={address[1]}\n")
+        self.start("server", "radio3", "--live")
+        self.start("panel", "--port", str(self.port))
+        self.open_feed()
+        self.until("connected", True)
+        os.write(self.master, b".p0921202023863\r.")
+        captured = {"mode": "captured", "zone": 2, "channel": 238, "group": None}
+        self.until("channel", captured)
+        packet = (b'{"type":"MDC1200","timestamp":"1798076869","op":"01","arg":"00",'
+                  b'"unitID":"0389","ex0":"00","ex1":"00","ex2":"00","ex3":"00"}')
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+            for bad in (b"bad", b"[]", packet.replace(b"0389", b"xxxx"), packet * 10):
+                sender.sendto(bad, address)
+            sender.sendto(packet, address)
+        for _ in range(5):
+            radios = next(self.events)["radios"]
+            if radios and radios[0].get("reports"):
+                break
+        report, = radios[0]["reports"]
+        self.assertEqual(report["channel"], captured)
+        self.assertEqual(report["ani"]["unit_id"], "0389")
+        self.assertEqual(report["ani"]["decoder_timestamp"], 1798076869)
+        client = self.client()
+        client.request("GET", "/journal-data")
+        entry = json.load(client.getresponse())["entries"][0]
+        self.assertEqual(entry["event"], "MDC1200")
+        self.assertEqual(entry["report"]["op"], "01")
+
     def test_avl_history_and_live_reports(self):
         self.config.write_text(self.config.read_text() + 'capabilities={position="enabled"}\n')
         self.start("server", "radio3", "--live")

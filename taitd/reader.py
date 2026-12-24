@@ -27,6 +27,7 @@ class Radio:
     rssi_idle_ms: int = 0
     rssi_busy_ms: int = 0
     scan_target: dict[str, int] | None = None
+    mdc1200_port: int | None = None
 
     @classmethod
     def load(cls, path: Path, radio_id: str):
@@ -35,6 +36,9 @@ class Radio:
         if not isinstance(config.get(radio_id), dict):
             raise ValueError(f"Missing radio section [{radio_id}] in {path}")
         radio = cls(**config[radio_id])
+        if radio.mdc1200_port is not None and (
+                type(radio.mdc1200_port) is not int or not 1 <= radio.mdc1200_port <= 65535):
+            raise ValueError("Invalid MDC1200 UDP port")
         if type(radio.allow_queries) is not bool:
             raise ValueError("allow_queries must be true or false")
         if type(radio.allow_control) is not bool:
