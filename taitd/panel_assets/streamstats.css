@@ -1,7 +1,7 @@
 /* Shared stream counts are deliberately separate from the receiver controls. */
 .streamStats{display:flex;align-items:center;gap:16px;flex-wrap:wrap;border-top:1px solid var(--line);padding:9px 0 12px}
 .streamStatsLabel{font-size:12px;font-weight:600;color:var(--quiet)}
-.streamStat{display:flex;align-items:center;gap:8px;padding:4px 12px;border:1px solid var(--line);border-radius:7px;background:#f7f8f7;font-size:13px}
+.streamStat{display:flex;align-items:center;gap:8px;padding:4px 12px;border:1px solid var(--line);border-radius:7px;background:var(--subtle);font-size:13px}
 .streamStat strong{font:700 17px var(--mono);font-variant-numeric:tabular-nums}
 .streamStatsStatus{margin-left:auto;font-size:12px;color:var(--quiet)}
 .streamStats[data-state="stale"] .streamStat strong,.streamStats[data-state="unavailable"] .streamStat strong{color:var(--quiet)}

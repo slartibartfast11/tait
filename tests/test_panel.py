@@ -218,7 +218,7 @@ class PanelTests(unittest.TestCase):
         urls = re.findall(r'<(?:link|script)\b[^>]*\b(?:href|src)="([^"]+)"', html)
         urls += re.findall(r'\b(?:fetch|EventSource)\(\s*"([^"]+)"', js)
         self.assertCountEqual(urls, [
-            "./assets/panel.css", "./assets/panel.js", "./events",
+            "./assets/panel.css", "./assets/panel.js", "./assets/theme.js", "./events",
             "./assets/streamstats.css", "./assets/streamstats.js",
             "./command/", "./activity/", "./utilisation/", "./diagnostics/", "./channel-map",
         ])
@@ -229,6 +229,17 @@ class PanelTests(unittest.TestCase):
                     self.assertEqual(urljoin(page, url), page + url[2:])
             self.assertEqual(urljoin(page, "#radio3"), page + "#radio3")
         self.assertIn('window.history.replaceState(null, "", "#" + id)', js)
+
+    def test_theme_is_shared_by_console_and_journal(self):
+        assets = ROOT / "taitd" / "panel_assets"
+        for name in ("index.html", "journal.html"):
+            html = (assets / name).read_text()
+            with self.subTest(page=name):
+                self.assertIn('id="themeToggle"', html)
+                self.assertLess(html.index("./assets/theme.js"),
+                                html.index("./assets/panel.css"))
+        self.assertIn(":root{color-scheme:dark;", (assets / "panel.css").read_text())
+        self.assertIn("theme.js", (ROOT / "scripts" / "install-panel").read_text())
 
     def test_config(self):
         path = ROOT / "config/radios.example.toml"
@@ -460,7 +471,7 @@ class LivePanelTests(unittest.TestCase):
         self.assertEqual(state["history"][-1]["channel"]["channel"], 238)
         self.assertEqual(state["scan"]["group"], 1)
         client = self.client()
-        for path in ("/", "/assets/panel.js", "/assets/panel.css"):
+        for path in ("/", "/journal", "/assets/panel.js", "/assets/panel.css", "/assets/theme.js"):
             client.request("GET", path)
             with client.getresponse() as response:
                 self.assertEqual(response.status, 200)

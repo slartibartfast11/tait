@@ -801,7 +801,7 @@ def create_app(radios, state_dir=None, channel_map_path=DEFAULT):
 
     @app.get("/assets/{filename}")
     async def asset(filename: str):
-        if filename not in ("panel.js", "panel.css", "journal.js", "streamstats.js", "streamstats.css"):
+        if filename not in ("panel.js", "panel.css", "journal.js", "streamstats.js", "streamstats.css", "theme.js"):
             raise HTTPException(404)
         return FileResponse(ASSETS / filename)
 

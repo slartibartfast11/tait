@@ -8,7 +8,7 @@ if [[ ! -x /opt/tait/.venv/bin/python || ! -f /opt/tait/taitd/metadata.py ]]; th
 fi
 sudo install -d -m 0755 /opt/tait/taitd/panel_assets
 sudo install -m 0644 taitd/panel.py taitd/channelmap.py taitd/correlation.py taitd/streamstats.py /opt/tait/taitd/
-sudo install -m 0644 taitd/panel_assets/{index.html,panel.js,panel.css,journal.html,journal.js,streamstats.js,streamstats.css} /opt/tait/taitd/panel_assets/
+sudo install -m 0644 taitd/panel_assets/{index.html,panel.js,panel.css,journal.html,journal.js,streamstats.js,streamstats.css,theme.js} /opt/tait/taitd/panel_assets/
 sudo install -m 0644 systemd/tait-panel.service systemd/tait-streamstats.service systemd/tait-streamstats.timer /etc/systemd/system/
 sudo install -D -m 0644 systemd/tait-streamstats.sysusers /etc/sysusers.d/tait-streamstats.conf
 sudo systemd-sysusers /etc/sysusers.d/tait-streamstats.conf
