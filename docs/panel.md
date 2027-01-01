@@ -200,6 +200,52 @@ To stop the panel and remove it from boot, use
 `sudo journalctl -u tait-panel -n 50 --no-pager`. If a radio is offline,
 also check its daemon, configured ID, model and port.
 
+## Optional Uptime Kuma radio health push
+
+The panel exposes `GET /health` on its existing local listener. HTTP 200
+means every configured receiver is connected; HTTP 503 means at least one
+is offline (including after startup and during replay). The JSON includes
+the connected and total counts plus each radio's ID, name, phase and
+connection flag. These are the same states used by the console's connected
+counter. RF silence and lack of received calls are not failures.
+
+To use the optional push monitor even when the panel's port is firewalled:
+
+1. Create an Uptime Kuma **Push** monitor, with a heartbeat interval of
+   120 seconds. Apply your desired notification settings.
+2. Run the panel installer and restart the panel as above.
+3. Put the complete generated Push URL in a root-only file on the panel host
+   (the URL includes a secret token; never put it in Git):
+
+   ```bash
+   sudo test -e /etc/tait/kuma-radio-health.url || sudo install -m 0600 /dev/null /etc/tait/kuma-radio-health.url
+   sudo chmod 0600 /etc/tait/kuma-radio-health.url
+   sudoedit /etc/tait/kuma-radio-health.url
+   ```
+
+4. Check the endpoint and trigger a test push before enabling the timer:
+
+   ```bash
+   curl --noproxy '*' -sS http://127.0.0.1:8210/health | jq
+   sudo systemctl start tait-radio-health.service
+   sudo journalctl -u tait-radio-health.service -n 10 --no-pager
+   sudo systemctl enable --now tait-radio-health.timer
+   ```
+
+The timer checks approximately every minute and pushes `up` with a message
+such as `5/5 radios connected`, or `down` with
+`4/5 radios connected; offline: simoco`. A stopped/unreachable panel
+also pushes down; a stopped timer or host is detected by the absence of
+heartbeats. A delivered down report is a successful oneshot execution.
+The service runs separately from the panel, so no change to the panel's
+network sandbox or radio daemons is required. It does not poll the
+physical radios, verify audio delivery, or infer health from RF traffic.
+
+If using a non-default panel port, override the health service's ExecStart
+with the same command plus `--port PORT`. To disable push monitoring use
+`sudo systemctl disable --now tait-radio-health.timer` and pause the
+corresponding Kuma monitor. The installer never enables the timer itself.
+
 ## Optional Simoco SRM9000 receiver
 
 The panel can subscribe to the independent [srm9000 daemon](https://github.com/slartibartfast11/srm9000).

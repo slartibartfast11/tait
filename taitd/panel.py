@@ -551,6 +551,20 @@ def journal_view(stations, mapping):
                          "connected": station.state["connected"]} for key, station in stations.items()]}
 
 
+def radio_health(stations):
+    """Report the same live connection state used by the browser."""
+    radios = []
+    for key, station in stations.items():
+        state = station.state
+        radios.append({"radio": key, "name": station.info["name"],
+                       "connected": state["connected"] is True,
+                       "phase": state["phase"]})
+    connected = sum(radio["connected"] for radio in radios)
+    total = len(radios)
+    return {"status": "ok" if total and connected == total else "degraded",
+            "connected": connected, "total": total, "radios": radios}
+
+
 class Station:
     """One subscriber per daemon, shared by all browser sessions."""
 
@@ -794,6 +808,11 @@ def create_app(radios, state_dir=None, channel_map_path=DEFAULT):
     @app.get("/journal-data")
     def journal_data():
         return journal_view(stations, channel_map.get())
+
+    @app.get("/health")
+    def health():
+        result = radio_health(stations)
+        return JSONResponse(result, status_code=200 if result["status"] == "ok" else 503)
 
     @app.get("/streamstats")
     def stream_listener_stats():

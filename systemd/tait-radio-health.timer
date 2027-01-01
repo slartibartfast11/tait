@@ -1,0 +1,10 @@
+[Unit]
+Description=Check radio connections and push health to Uptime Kuma
+
+[Timer]
+OnBootSec=90s
+OnUnitInactiveSec=60s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
