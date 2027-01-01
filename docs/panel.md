@@ -22,7 +22,8 @@ cd ~/tait
 ```
 
 The default listener is IPv4 loopback on port 8210. Use `--port` for an
-alternative. Radio IDs come from the top-level TOML sections. Each section
+alternative. Use `--host` only for an explicitly secured remote proxy setup;
+see below. Radio IDs come from the top-level TOML sections. Each section
 needs its own configured daemon port. Offline radios reconnect independently.
 
 On a remote workstation, keep this SSH tunnel open, substituting the
@@ -48,7 +49,8 @@ They do not authenticate local programs. No public web listener is needed.
 The console can also be mounted beneath a URL prefix, for example
 `https://radio.example.invalid/tait/`. The trailing slash is required for
 browser-relative asset, event stream, command and statistics URLs. Keep the
-panel and all radio daemons bound to loopback; proxy only the panel.
+panel and all radio daemons bound to loopback when Apache is local; proxy only
+the panel.
 The panel has no authentication of its own.
 
 Example Apache HTTPS virtual-host excerpt using an existing
@@ -83,7 +85,7 @@ and that no broader proxy rule takes precedence. Register the exact
 callback URI with the identity provider. Do not expose the daemon ports
 or create unprotected root-level aliases for the panel APIs.
 
-The backend still checks the loopback Host, same-origin command POSTs
+The backend still checks the allowed Host, same-origin command POSTs
 and radio target header. Translate only the exact trusted public Origin
 inside the protected location; never manufacture a valid Origin for
 missing or foreign values. Restrict access to authorised operators
@@ -91,6 +93,37 @@ because the console can retune receivers and show AVL data.
 After authenticating, verify the CSS, SSE, utilisation and activity
 requests all stay under the mounted prefix. A command with a missing
 or foreign Origin must still be rejected.
+
+### Remote proxy on a different host or container
+
+Keep radio daemon listeners on loopback. Where Apache runs on a different
+host, the panel must listen on an address reachable by that proxy. For
+example, with a panel at `10.5.44.101` and Apache at `10.5.44.44`, use
+`sudo systemctl edit tait-panel` and retain the restriction to the
+proxy source IP:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/opt/tait/.venv/bin/python -m taitd.panel --config /etc/tait/radios.toml --port 8210 --host 0.0.0.0 --trusted-host 10.5.44.101
+IPAddressAllow=10.5.44.44/32
+```
+
+The default unit's `IPAddressDeny=any` and `IPAddressAllow=localhost`
+remain in force. Keep a host firewall restriction to the proxy source IP
+as well, especially if systemd IP filtering is unavailable in a container.
+Never expose the unauthenticated panel publicly. Listening on
+`0.0.0.0` allows both the proxy and the local health push client to reach
+the panel; exact backend Host validation remains enabled. If Apache uses
+a different backend hostname, specify that name with `--trusted-host`
+instead (repeat the option for multiple names). Wildcards and ports are
+not accepted.
+
+Use the actual backend address in Apache's ProxyPass/ProxyPassReverse and
+in the exact trusted Origin translation, for example
+`http://10.5.44.101:8210`. Keep ProxyPreserveHost Off and protect the
+entire mounted prefix with authentication as above. Reload systemd and
+restart the panel. The drop-in is retained by subsequent panel installs.
 
 ## AVL reports
 

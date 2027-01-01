@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import http.client
+import ipaddress
 import json
 import math
 import os
@@ -755,7 +756,12 @@ async def stream(stations):
         await asyncio.sleep(0.1)
 
 
-def create_app(radios, state_dir=None, channel_map_path=DEFAULT):
+def create_app(radios, state_dir=None, channel_map_path=DEFAULT, trusted_hosts=()):
+    # The proxy may run on another host, but its backend Host must still
+    # be explicitly allowed. Never trust a wildcard or forwarded Host.
+    if any(not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?", host)
+           for host in trusted_hosts):
+        raise ValueError("Trusted hosts must be exact hostnames or IPv4 addresses (no port or wildcard)")
     channel_map = ReloadingMap(channel_map_path)
     if state_dir is not None:
         state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -786,7 +792,8 @@ def create_app(radios, state_dir=None, channel_map_path=DEFAULT):
                     station.activity.close()
 
     app = FastAPI(lifespan=lifespan, openapi_url=None)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+    app.add_middleware(TrustedHostMiddleware,
+                       allowed_hosts=["localhost", "127.0.0.1", *trusted_hosts])
 
     @app.middleware("http")
     async def protect(request, call_next):
@@ -916,6 +923,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path("/etc/tait/radios.toml"))
     parser.add_argument("--port", type=int, default=8210)
+    parser.add_argument("--host", type=ipaddress.IPv4Address, default="127.0.0.1",
+                        help="IPv4 listen address (default: loopback)")
+    parser.add_argument("--trusted-host", action="append", default=[],
+                        help="Additional exact trusted backend hostname/IP; repeat as needed")
     parser.add_argument("--state-dir", type=Path, default=os.environ.get("STATE_DIRECTORY"))
     parser.add_argument("--channel-map", type=Path, default=DEFAULT)
     args = parser.parse_args()
@@ -923,9 +934,10 @@ def main():
         parser.error("Invalid panel port")
     try:
         radios = load_radios(args.config, args.port)
+        app = create_app(radios, args.state_dir, args.channel_map, args.trusted_host)
     except (TypeError, ValueError, OSError) as exc:
         parser.error(str(exc))
-    uvicorn.run(create_app(radios, args.state_dir, args.channel_map), host="127.0.0.1", port=args.port, proxy_headers=False,
+    uvicorn.run(app, host=str(args.host), port=args.port, proxy_headers=False,
                 timeout_graceful_shutdown=2, access_log=False)
 
 

@@ -19,7 +19,7 @@ from urllib.parse import urljoin
 from fastapi import HTTPException
 
 from taitd.metadata import snapshots
-from taitd.panel import ActivityArchive, ReceiverActivity, SimocoPanelRadio, Station, activity_intervals, load_radios, stream
+from taitd.panel import ActivityArchive, ReceiverActivity, SimocoPanelRadio, Station, activity_intervals, create_app, load_radios, stream
 from taitd.reader import Radio
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +32,11 @@ class PanelTests(unittest.TestCase):
         self.addCleanup(self.station.activity.close)
         self.station.state.update(connected=True, session="one", query=True, control=True,
                                   channel={"mode": "captured", "zone": 2, "channel": 354, "group": None})
+
+    def test_trusted_hosts_reject_wildcard_and_port(self):
+        for host in ("*", "*.example.org", "127.0.0.1:8210", ""):
+            with self.subTest(host=host), self.assertRaises(ValueError):
+                create_app({}, trusted_hosts=[host])
 
     def test_activity_channel_capture_order_and_stale_capture(self):
         def ch(n, mode="captured"):
@@ -413,6 +418,37 @@ class LivePanelTests(unittest.TestCase):
                              ("degraded", 0, 1))
             self.assertEqual(data["radios"][0]["radio"], "radio3")
             self.assertFalse(data["radios"][0]["connected"])
+
+    def test_default_rejects_external_host(self):
+        self.start("panel", "--port", str(self.port))
+        client = self.client()
+        client.request("GET", "/", headers={"Host": f"10.5.44.101:{self.port}"})
+        with client.getresponse() as response:
+            self.assertEqual(response.status, 400)
+            response.read()
+
+    def test_remote_proxy_host_preserves_loopback_and_origin_checks(self):
+        self.start("panel", "--port", str(self.port), "--host", "0.0.0.0",
+                   "--trusted-host", "10.5.44.101")
+        client = self.client()
+        host = f"10.5.44.101:{self.port}"
+        for trusted in ("127.0.0.1", "10.5.44.101"):
+            client.request("GET", "/health", headers={"Host": f"{trusted}:{self.port}"})
+            with client.getresponse() as response:
+                self.assertEqual(response.status, 503)  # Panel works, radio offline
+                response.read()
+        client.request("GET", "/", headers={"Host": "untrusted.example"})
+        with client.getresponse() as response:
+            self.assertEqual(response.status, 400)
+            response.read()
+        for origin, expected in (("http://" + host, 409), ("https://foreign.example", 403), (None, 403)):
+            headers = {"Host": host, "Content-Type": "application/json", "X-Tait-Radio": "radio3"}
+            if origin is not None:
+                headers["Origin"] = origin
+            client.request("POST", "/command/radio3/channel", "{}", headers=headers)
+            with client.getresponse() as response:
+                self.assertEqual(response.status, expected)
+                response.read()
 
     def test_mdc1200_without_position(self):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
