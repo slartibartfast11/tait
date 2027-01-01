@@ -1,0 +1,19 @@
+[Unit]
+Description=Push live radio connection health to Uptime Kuma
+Wants=network-online.target
+After=network-online.target tait-panel.service
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+WorkingDirectory=/opt/tait
+LoadCredential=kuma-radio-health.url:/etc/tait/kuma-radio-health.url
+ExecStart=/opt/tait/.venv/bin/python -m taitd.radio_health_push
+Environment=PYTHONDONTWRITEBYTECODE=1
+TimeoutStartSec=20s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

@@ -402,6 +402,18 @@ class LivePanelTests(unittest.TestCase):
                     return state
         self.fail(f"No {field}={value}")
 
+    def test_health_without_radio_daemon(self):
+        self.start("panel", "--port", str(self.port))
+        client = self.client()
+        client.request("GET", "/health")
+        with client.getresponse() as response:
+            self.assertEqual(response.status, 503)
+            data = json.load(response)
+            self.assertEqual((data["status"], data["connected"], data["total"]),
+                             ("degraded", 0, 1))
+            self.assertEqual(data["radios"][0]["radio"], "radio3")
+            self.assertFalse(data["radios"][0]["connected"])
+
     def test_mdc1200_without_position(self):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.bind(("127.0.0.1", 0))
@@ -497,8 +509,16 @@ class LivePanelTests(unittest.TestCase):
             result = json.load(response)
             self.assertEqual(result["match"], "observed_target")
         self.until("channel", result["channel"])
+        client.request("GET", "/health")
+        with client.getresponse() as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(json.load(response)["connected"], 1)
         self.stop(daemon)
         self.assertFalse(self.until("phase", "offline")["control"])
+        client.request("GET", "/health")
+        with client.getresponse() as response:
+            self.assertEqual(response.status, 503)
+            self.assertEqual(json.load(response)["connected"], 0)
         self.start("server", "radio3", "--live")
         new = self.until("connected", True)
         self.assertNotEqual(new["session"], state["session"])
